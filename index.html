@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>InkLab Smart Board</title>
+  <meta name="description" content="Interactive classroom smart board: handwritten equations become live graphs, sketched solids become 3D models you can rotate, slice and unfold.">
+  <meta name="theme-color" content="#161c21">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-layout="dual">
+  <header class="top">
+    <div class="brand"><span class="logo"></span>InkLab <small>Smart Board 智慧黑板</small></div>
+    <div class="seg" role="group" aria-label="Layout">
+      <button data-layout="single" title="One board">▭ Single</button>
+      <button data-layout="dual" title="Two independent boards">▭▭ Dual</button>
+      <button data-layout="sync" title="Both screens show the same board">⇆ Sync</button>
+    </div>
+    <div class="right">
+      <button id="btn-help" class="ghost" title="Help">?</button>
+      <button id="btn-settings" class="ghost" title="Settings">⚙</button>
+      <button id="btn-full" class="ghost" title="Full screen">⛶</button>
+    </div>
+  </header>
+  <main id="boards"></main>
+  <noscript>InkLab needs JavaScript.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

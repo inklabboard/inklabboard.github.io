@@ -1,0 +1,266 @@
+// App shell: dual boards, layout modes (single / dual / sync), settings,
+// persistence, handwriting teaching, help, keyboard shortcuts, PWA.
+
+import { Board, newDoc, ser } from './board.js';
+import { loadTemplates, addUserSample, getUserSamples, clearUserSamples, recognizeSymbol, KNOWN_LABELS } from './recognizer.js';
+import { escapeHtml } from './util.js';
+
+const KEY = 'inklab.state.v1';
+
+class App {
+  constructor() {
+    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100 };
+    this.layout = 'dual';
+    const wrap = document.getElementById('boards');
+    this.boards = [new Board(wrap, this, 'Board A'), new Board(wrap, this, 'Board B')];
+    this.current = this.boards[0];
+    this.load();
+    this.applyLayout();
+    this.bindTop();
+    this.bindKeys();
+    loadTemplates();
+    window.addEventListener('beforeunload', () => this.saveNow());
+    if (!localStorage.getItem('inklab.seenHelp')) setTimeout(() => this.openHelp(), 400);
+  }
+
+  // ---------- persistence ----------
+  load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (!s) return this.seedDemo();
+      Object.assign(this.settings, s.settings || {});
+      this.layout = s.layout || 'dual';
+      s.docs.forEach((d, i) => { if (this.boards[i] && d && d.pages && d.pages.length) this.boards[i].doc = d; });
+      s.views?.forEach((v, i) => { if (v && this.boards[i]) this.boards[i].view = v; });
+      if (this.layout === 'sync') { this.boards[1]._ownDoc = this.boards[1].doc; this.boards[1].doc = this.boards[0].doc; }
+    } catch (e) {
+      console.warn('Could not load saved boards', e);
+    }
+  }
+  seedDemo() {
+    // a friendly starting point: a slanted cube & an empty board
+    this.boards.forEach((b) => b.syncUI());
+  }
+  changed(board) {
+    if (this.layout === 'sync') this.boards.forEach((b) => b !== board && (b.dirty(), b.syncUI()));
+    clearTimeout(this._saveT);
+    this._saveT = setTimeout(() => this.saveNow(), 600);
+  }
+  saveNow() {
+    if (this.noSave) return;
+    try {
+      const docs = this.layout === 'sync' ? [this.boards[0].doc, this.boards[1]._ownDoc || newDoc()] : this.boards.map((b) => b.doc);
+      localStorage.setItem(KEY, ser({ settings: this.settings, layout: this.layout, docs, views: this.boards.map((b) => b.view) }));
+    } catch (e) {
+      console.warn('Save failed', e);
+    }
+  }
+  focusBoard(b) {
+    this.current = b;
+    this.boards.forEach((x) => x.el.classList.toggle('focused', x === b && this.layout !== 'single'));
+  }
+
+  // ---------- layout ----------
+  setLayout(l) {
+    const prev = this.layout;
+    if (prev === l) return;
+    const B = this.boards[1];
+    if (l === 'sync') { B._ownDoc = B.doc; B.doc = this.boards[0].doc; }
+    else if (prev === 'sync') { B.doc = B._ownDoc || newDoc(); delete B._ownDoc; }
+    this.layout = l;
+    this.applyLayout();
+    this.saveNow();
+  }
+  applyLayout() {
+    document.body.dataset.layout = this.layout;
+    document.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('on', b.dataset.layout === this.layout));
+    this.boards[1].el.style.display = this.layout === 'single' ? 'none' : '';
+    const names = this.layout === 'sync' ? ['Board A · 同步 Sync', 'Board B · 同步 Sync'] : ['Board A', 'Board B'];
+    this.boards.forEach((b, i) => { b.name = names[i]; b.el.querySelector('.name').textContent = names[i]; b.setActive(null); b.sel.clear(); b.syncUI(); });
+    requestAnimationFrame(() => this.boards.forEach((b) => b.resize()));
+    this.focusBoard(this.boards[0]);
+  }
+
+  // ---------- top bar ----------
+  bindTop() {
+    document.querySelectorAll('[data-layout]').forEach((b) => (b.onclick = () => this.setLayout(b.dataset.layout)));
+    document.getElementById('btn-settings').onclick = () => this.openSettings();
+    document.getElementById('btn-help').onclick = () => this.openHelp();
+    document.getElementById('btn-full').onclick = () => {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen?.();
+    };
+  }
+  bindKeys() {
+    window.addEventListener('keydown', (e) => {
+      if (e.target.closest('input, textarea, [contenteditable]')) return;
+      const b = this.current;
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? b.doRedo() : b.doUndo(); return; }
+      if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); b.doRedo(); return; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (k === ' ') { b.spaceDown = true; b.canvas.style.cursor = 'grab'; e.preventDefault(); return; }
+      const map = { v: 'select', s: 'smart', p: 'pen', h: 'hl', e: 'eraser', t: 'text' };
+      if (map[k]) { b.setTool(map[k]); return; }
+      if ((k === 'delete' || k === 'backspace') && b.sel.size) {
+        b.checkpoint();
+        b.page.objects = b.objects.filter((o) => !b.sel.has(o.id));
+        b.sel.clear(); b.syncSelBar(); b.setActive(null); b.changed();
+      }
+      if (k === 'escape') { b.sel.clear(); b.syncSelBar(); b.setActive(null); b.closeRadial(); b.dirty(); }
+      if (k === 'pagedown') b.gotoPage(b.doc.page + 1);
+      if (k === 'pageup') b.gotoPage(b.doc.page - 1);
+      if (k === '0') b.fitAll();
+    });
+    window.addEventListener('keyup', (e) => { if (e.key === ' ') { this.boards.forEach((b) => { b.spaceDown = false; b.syncUI(); }); } });
+  }
+
+  // ---------- modals ----------
+  modal(html, cls = '') {
+    document.querySelectorAll('.modal').forEach((m) => m.remove());
+    const m = document.createElement('div');
+    m.className = 'modal ' + cls;
+    m.innerHTML = `<div class="card">${html}<button class="close" title="Close">✕</button></div>`;
+    m.addEventListener('pointerdown', (e) => { if (e.target === m) m.remove(); });
+    m.querySelector('.close').onclick = () => m.remove();
+    document.body.appendChild(m);
+    return m;
+  }
+  openSettings() {
+    const s = this.settings;
+    const m = this.modal(`
+      <h2>Settings</h2>
+      <h3>Smart pen 智能笔</h3>
+      <label class="tog"><input type="checkbox" data-s="math" ${s.math ? 'checked' : ''}> Handwritten equations → graphs</label>
+      <label class="tog"><input type="checkbox" data-s="solids" ${s.solids ? 'checked' : ''}> Sketched solids → 3D models</label>
+      <label class="tog"><input type="checkbox" data-s="shapes" ${s.shapes ? 'checked' : ''}> Rough shapes → clean shapes (circle, rectangle, triangle, line…)</label>
+      <label class="tog"><input type="checkbox" data-s="shapesPen" ${s.shapesPen ? 'checked' : ''}> Also clean up shapes drawn with the plain Pen</label>
+      <label class="rng">Recognize after a pause of <input type="range" min="500" max="3000" step="100" data-s="delay" value="${s.delay}"> <b>${(s.delay / 1000).toFixed(1)} s</b></label>
+      <h3>Handwriting</h3>
+      <p class="muted">${getUserSamples().length} personal samples saved. Teaching a few of your own symbols makes recognition much more accurate.</p>
+      <div class="row"><button data-x="teach">✍ Teach symbols</button><button data-x="clearsamples">Delete my samples</button></div>
+      <h3>Boards</h3>
+      <div class="row"><button data-x="export">⬇ Save boards (.json)</button><label class="filebtn">⬆ Open boards<input type="file" accept=".json,application/json" hidden></label><button data-x="reset" class="danger">Reset everything</button></div>
+      <p class="muted">Everything is stored only in this browser. Nothing is uploaded.</p>`);
+    m.addEventListener('input', (e) => {
+      const k = e.target.dataset.s;
+      if (!k) return;
+      s[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
+      if (k === 'delay') e.target.nextElementSibling.textContent = (s.delay / 1000).toFixed(1) + ' s';
+      this.saveNow();
+    });
+    m.addEventListener('click', (e) => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'teach') this.openTeach();
+      if (x === 'clearsamples' && confirm('Delete all of your handwriting samples?')) { clearUserSamples(); this.openSettings(); }
+      if (x === 'export') {
+        const blob = new Blob([ser({ app: 'InkLab', version: 1, docs: this.boards.map((b) => b.doc), layout: this.layout })], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'inklab-boards.json';
+        a.click();
+      }
+      if (x === 'reset' && confirm('Erase both boards and all pages? (Handwriting samples are kept.)')) {
+        this.noSave = true;
+        localStorage.removeItem(KEY);
+        location.reload();
+      }
+    });
+    m.querySelector('input[type=file]').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const d = JSON.parse(await f.text());
+        if (!d.docs) throw new Error('Not an InkLab file');
+        if (this.layout === 'sync') this.setLayout('dual');
+        d.docs.forEach((doc, i) => { if (this.boards[i]) { this.boards[i].doc = doc; this.boards[i].gotoPage(0); } });
+        this.saveNow();
+        m.remove();
+      } catch (err) {
+        alert('Could not open that file: ' + err.message);
+      }
+    });
+  }
+  openHelp() {
+    localStorage.setItem('inklab.seenHelp', '1');
+    this.modal(`
+      <h2>InkLab Smart Board</h2>
+      <p class="muted">An interactive classroom board. Use the <b>Smart pen ✦</b> (default tool) and just write or draw.</p>
+      <div class="help">
+        <div><h3>✍ Write an equation</h3><p>Write <i>y = x² − 3</i> or <i>y = A sin x + B</i>. Pause for a second and it is graphed. Letters like A, B, k become sliders you can animate ▶. Several lines go on the same graph. Tap the green label to correct what was recognized.</p></div>
+        <div><h3>🧊 Sketch a solid</h3><p>Draw a cube, a cuboid, a prism, a pyramid, a cylinder (two ellipses + sides), a cone or a sphere. It becomes a 3D model. Drag to rotate, flick to spin.</p></div>
+        <div><h3>◩ Slice it</h3><p>Section shows a cutting plane and the cross-section in blue, with its true shape beside the solid (triangle → hexagon). Drag the green dot to slide the plane. ✂ splits the solid, ⧉ unfolds it into a net.</p></div>
+        <div><h3>▢ Clean shapes</h3><p>A single large circle, rectangle, triangle or line drawn with the Smart pen snaps to a neat shape.</p></div>
+        <div><h3>🖐 Navigate</h3><p>Wheel / pinch to zoom, two fingers / space-drag / right-drag to pan. Scroll over a graph to zoom the graph. Shift-drag a graph or solid to move it.</p></div>
+        <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export PNG, teach your handwriting. Drag the orb anywhere.</p></div>
+      </div>
+      <p class="keys"><kbd>S</kbd> smart pen · <kbd>P</kbd> pen · <kbd>H</kbd> highlighter · <kbd>E</kbd> eraser · <kbd>V</kbd> select · <kbd>T</kbd> text · <kbd>Ctrl Z</kbd>/<kbd>Ctrl Y</kbd> undo/redo · <kbd>0</kbd> fit · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> pages</p>
+      <p class="muted">Top bar: <b>Single</b> one board · <b>Dual</b> two independent boards side by side · <b>Sync</b> both screens show the same board.</p>`, 'wide');
+  }
+  openTeach() {
+    const labels = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'x', 'y', '+', '=', '(', ')', 'A', 'B', 's', 'i', 'n', 'c', 'o', 't', 'a', 'e', 'k', 'π', 'l', 'g', 'b', 'r', 'f', 'z'];
+    const m = this.modal(`
+      <h2>Teach my handwriting</h2>
+      <p class="muted">Pick a symbol, write it in the box the way you normally do, and save. 2–3 samples per symbol is plenty. Samples stay in this browser.</p>
+      <div class="teach">
+        <div class="pick">${labels.map((l) => `<button data-l="${escapeHtml(l)}">${escapeHtml(l)}</button>`).join('')}
+          <select class="more"><option value="">more…</option>${KNOWN_LABELS.filter((l) => !labels.includes(l)).map((l) => `<option>${escapeHtml(l)}</option>`).join('')}</select></div>
+        <div class="padwrap"><canvas class="pad" width="360" height="260"></canvas><div class="guess"></div></div>
+        <div class="row"><button data-x="save" class="primary">Save sample for <b class="cur">x</b></button><button data-x="clear">Clear</button></div>
+        <p class="muted counts"></p>
+      </div>`, 'wide');
+    const pad = m.querySelector('.pad');
+    const ctx = pad.getContext('2d');
+    let cur = 'x', strokes = [], live = null;
+    const counts = () => {
+      const c = {};
+      getUserSamples().forEach((s) => (c[s.label] = (c[s.label] || 0) + 1));
+      m.querySelector('.counts').textContent = Object.keys(c).length ? 'Saved: ' + Object.entries(c).map(([k, v]) => `${k}×${v}`).join('  ') : 'No samples yet.';
+      m.querySelectorAll('[data-l]').forEach((b) => b.classList.toggle('has', !!c[b.dataset.l]));
+    };
+    const draw = () => {
+      ctx.fillStyle = '#1f272d'; ctx.fillRect(0, 0, pad.width, pad.height);
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.setLineDash([4, 6]);
+      ctx.beginPath(); ctx.moveTo(0, 190); ctx.lineTo(pad.width, 190); ctx.moveTo(0, 70); ctx.lineTo(pad.width, 70); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineCap = ctx.lineJoin = 'round';
+      [...strokes, ...(live ? [live] : [])].forEach((s) => { ctx.beginPath(); s.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.stroke(); });
+    };
+    const guess = () => {
+      const g = m.querySelector('.guess');
+      if (!strokes.length) { g.textContent = ''; return; }
+      const r = recognizeSymbol(strokes).slice(0, 3);
+      g.innerHTML = 'Reads as: ' + r.map((c, i) => `<b class="${i ? 'dim' : ''}">${escapeHtml(c.label)}</b>`).join(' ');
+    };
+    const select = (l) => {
+      cur = l;
+      m.querySelectorAll('[data-l]').forEach((b) => b.classList.toggle('on', b.dataset.l === l));
+      m.querySelector('.cur').textContent = l;
+    };
+    pad.addEventListener('pointerdown', (e) => { pad.setPointerCapture(e.pointerId); const r = pad.getBoundingClientRect(); live = [[(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]]; });
+    pad.addEventListener('pointermove', (e) => { if (!live) return; const r = pad.getBoundingClientRect(); live.push([(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]); draw(); });
+    pad.addEventListener('pointerup', () => { if (live && live.length) { if (live.length === 1) live.push([live[0][0] + 0.5, live[0][1]]); strokes.push(live); } live = null; draw(); guess(); });
+    m.addEventListener('click', (e) => {
+      const l = e.target.closest('[data-l]')?.dataset.l;
+      if (l) select(l);
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'clear') { strokes = []; draw(); guess(); }
+      if (x === 'save' && strokes.length) {
+        addUserSample(cur, strokes);
+        strokes = []; draw(); guess(); counts();
+        const btn = m.querySelector('[data-x="save"]');
+        btn.classList.add('flash'); setTimeout(() => btn.classList.remove('flash'), 400);
+      }
+    });
+    m.querySelector('.more').addEventListener('change', (e) => { if (e.target.value) select(e.target.value); });
+    select('x');
+    draw();
+    counts();
+  }
+}
+
+window.inklab = new App();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

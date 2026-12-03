@@ -1,0 +1,23 @@
+// Offline cache for the app shell (works on GitHub Pages under any sub-path).
+const CACHE = 'inklab-v2';
+const FILES = [
+  './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
+  'js/app.js', 'js/board.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
+];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+// network first (so updates show up), cache as fallback
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET') return;
+  e.respondWith(
+    fetch(e.request).then((r) => {
+      const copy = r.clone();
+      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      return r;
+    }).catch(() => caches.match(e.request))
+  );
+});

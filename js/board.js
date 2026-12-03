@@ -1,0 +1,1654 @@
+// One interactive whiteboard: infinite canvas with pages, ink tools, selection,
+// undo/redo, and the Smart Pen that turns handwriting into graphs and sketches
+// into 3D solids.
+
+import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, escapeHtml } from './util.js';
+import { recognizeLine, splitLines } from './recognizer.js';
+import { snapShape, recognizeSolid } from './shapes.js';
+import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
+import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset } from './solid.js';
+import { fmtNum } from './mathparse.js';
+
+export const COLORS = ['#ffffff', '#ff5a5f', '#ffd23f', '#3ddc97', '#4aa3ff', '#c08bff', '#ff9f43', '#111111'];
+export const WIDTHS = [2.5, 4, 7];
+export const BGS = {
+  slate: { fill: '#2a3238', ink: '#ffffff', grid: 'rgba(255,255,255,0.06)' },
+  green: { fill: '#20412f', ink: '#ffffff', grid: 'rgba(255,255,255,0.07)' },
+  black: { fill: '#0e1114', ink: '#ffffff', grid: 'rgba(255,255,255,0.06)' },
+  white: { fill: '#f7f7f2', ink: '#1b1f23', grid: 'rgba(0,0,0,0.07)' },
+};
+const DEFAULT_Q = quat.normalize(quat.mul(quat.axis([1, 0, 0], 0.34), quat.axis([0, 1, 0], -0.62)));
+
+export const ser = (v) => JSON.stringify(v, (k, x) => (k[0] === '_' ? undefined : x));
+export function newDoc() {
+  return { pages: [newPage()], page: 0 };
+}
+function newPage() { return { id: uid(), objects: [], bg: 'slate', pattern: 'none' }; }
+
+const ICON = {
+  select: '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg>',
+  smart: '<svg viewBox="0 0 24 24"><path d="M4 20l3-1 10-10-2-2L5 17z"/><path d="M17 3l.7 1.8L19.5 5.5l-1.8.7L17 8l-.7-1.8L14.5 5.5l1.8-.7zM21 10l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4z" class="f"/></svg>',
+  pen: '<svg viewBox="0 0 24 24"><path d="M4 20l3-1 11-11-2-2L5 17z"/><path d="M14 6l2 2"/></svg>',
+  hl: '<svg viewBox="0 0 24 24"><path d="M9 14l-4 4h5l2-2"/><path d="M9 14l7-9 4 3-7 9z"/></svg>',
+  eraser: '<svg viewBox="0 0 24 24"><path d="M8 20h12"/><path d="M4 15l9-10 6 6-8 9H8z"/></svg>',
+  text: '<svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>',
+  hand: '<svg viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 013 0v5V4.5a1.5 1.5 0 013 0V11V6a1.5 1.5 0 013 0v8c0 4-2.5 6-6 6s-5-2-7-5l-1.5-2.5a1.4 1.4 0 012.3-1.6z"/></svg>',
+  undo: '<svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12"/></svg>',
+  redo: '<svg viewBox="0 0 24 24"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 000 12"/></svg>',
+  clear: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+};
+
+export class Board {
+  constructor(root, app, name) {
+    this.app = app;
+    this.name = name;
+    this.doc = newDoc();
+    this.view = { s: 1, tx: 0, ty: 0 };
+    this.tool = 'smart';
+    this.color = COLORS[0];
+    this.width = WIDTHS[1];
+    this.undo = new Map();
+    this.redo = new Map();
+    this.sel = new Set();
+    this.active = null; // object with open toolbar
+    this.pointers = new Map();
+    this.pending = []; // smart-pen strokes awaiting recognition {id, t}
+    this.geomCache = new Map();
+    this.anim = new Set();
+    this.hover = null;
+    this.build(root);
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(this.el);
+  }
+
+  // ---------- DOM ----------
+  build(root) {
+    const el = document.createElement('div');
+    el.className = 'board';
+    el.innerHTML = `
+      <div class="board-head"><span class="chip name">${escapeHtml(this.name)}</span><span class="chip mode"></span></div>
+      <canvas></canvas>
+      <div class="overlay"></div>
+      <div class="pen-bar"></div>
+      <div class="bottom-bar">
+        <div class="tools"></div>
+        <div class="sep"></div>
+        <button class="tb" data-act="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>
+        <button class="tb" data-act="redo" title="Redo (Ctrl+Y)">${ICON.redo}</button>
+        <button class="tb" data-act="clear" title="Clear page">${ICON.clear}</button>
+        <div class="sep"></div>
+        <div class="pages">
+          <button class="tb sm" data-act="prev" title="Previous page">‹</button>
+          <span class="pageno">1/1</span>
+          <button class="tb sm" data-act="next" title="Next page">›</button>
+          <button class="tb sm" data-act="addpage" title="New page">＋</button>
+        </div>
+      </div>
+      <button class="orb" title="Menu"><span></span><span></span><span></span><span></span></button>
+      <div class="radial hidden"></div>
+      <div class="toast hidden"></div>`;
+    root.appendChild(el);
+    this.el = el;
+    this.canvas = el.querySelector('canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.overlay = el.querySelector('.overlay');
+    // tools
+    const tools = [['select', 'Select / lasso (V)'], ['smart', 'Smart pen — handwriting → graph, sketch → 3D (S)'], ['pen', 'Pen (P)'], ['hl', 'Highlighter (H)'], ['eraser', 'Eraser (E)'], ['text', 'Text (T)'], ['hand', 'Pan (space)']];
+    const tw = el.querySelector('.tools');
+    for (const [t, tip] of tools) {
+      const b = document.createElement('button');
+      b.className = 'tb';
+      b.dataset.tool = t;
+      b.title = tip;
+      b.innerHTML = ICON[t];
+      b.onclick = () => this.setTool(t);
+      tw.appendChild(b);
+    }
+    el.querySelector('.bottom-bar').addEventListener('click', (e) => {
+      const a = e.target.closest('[data-act]');
+      if (!a) return;
+      const act = a.dataset.act;
+      if (act === 'undo') this.doUndo();
+      if (act === 'redo') this.doRedo();
+      if (act === 'clear') this.clearPage();
+      if (act === 'prev') this.gotoPage(this.doc.page - 1);
+      if (act === 'next') this.gotoPage(this.doc.page + 1);
+      if (act === 'addpage') this.addPage();
+    });
+    // pen bar
+    const pb = el.querySelector('.pen-bar');
+    COLORS.forEach((c) => {
+      const b = document.createElement('button');
+      b.className = 'swatch';
+      b.style.setProperty('--c', c);
+      b.dataset.color = c;
+      b.title = c;
+      b.onclick = () => { this.color = c; if (['eraser', 'select', 'hand'].includes(this.tool)) this.setTool('smart'); this.syncUI(); this.recolorSelection(c); };
+      pb.appendChild(b);
+    });
+    const sep = document.createElement('div'); sep.className = 'sep h'; pb.appendChild(sep);
+    WIDTHS.forEach((w) => {
+      const b = document.createElement('button');
+      b.className = 'width';
+      b.dataset.width = w;
+      b.innerHTML = `<i style="width:${w * 2 + 2}px;height:${w * 2 + 2}px"></i>`;
+      b.onclick = () => { this.width = w; this.syncUI(); };
+      pb.appendChild(b);
+    });
+    // orb + radial
+    this.orb = el.querySelector('.orb');
+    this.radial = el.querySelector('.radial');
+    this.setupOrb();
+    // canvas events
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (e) => this.onDown(e));
+    c.addEventListener('pointermove', (e) => this.onMove(e));
+    c.addEventListener('pointerup', (e) => this.onUp(e));
+    c.addEventListener('pointercancel', (e) => this.onUp(e, true));
+    c.addEventListener('pointerleave', () => { this.hover = null; this.eraserAt = null; this.dirty(); });
+    c.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    c.addEventListener('dblclick', (e) => this.onDbl(e));
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    this.el.addEventListener('pointerdown', () => this.app.focusBoard(this), true);
+    this.syncUI();
+  }
+
+  get page() { return this.doc.pages[this.doc.page]; }
+  get objects() { return this.page.objects; }
+  get bg() { return BGS[this.page.bg] || BGS.slate; }
+
+  resize() {
+    const r = this.el.getBoundingClientRect();
+    this.W = r.width; this.H = r.height;
+    this.dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.max(1, Math.round(r.width * this.dpr));
+    this.canvas.height = Math.max(1, Math.round(r.height * this.dpr));
+    this.canvas.style.width = r.width + 'px';
+    this.canvas.style.height = r.height + 'px';
+    this.dirty();
+  }
+
+  setTool(t) {
+    this.tool = t;
+    if (t !== 'select') this.sel.clear();
+    this.syncUI();
+    this.dirty();
+  }
+  syncUI() {
+    this.el.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === this.tool));
+    this.el.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === this.color));
+    this.el.querySelectorAll('[data-width]').forEach((b) => b.classList.toggle('on', +b.dataset.width === this.width));
+    this.el.querySelector('.pageno').textContent = `${this.doc.page + 1}/${this.doc.pages.length}`;
+    const names = { select: 'Select', smart: 'Smart pen 智能笔', pen: 'Pen', hl: 'Highlighter', eraser: 'Eraser', text: 'Text', hand: 'Pan' };
+    this.el.querySelector('.mode').textContent = names[this.tool];
+    this.canvas.style.cursor = { hand: 'grab', text: 'text', select: 'default', eraser: 'none' }[this.tool] || 'crosshair';
+  }
+  toast(msg, ms = 2200) {
+    const t = this.el.querySelector('.toast');
+    t.innerHTML = msg;
+    t.classList.remove('hidden');
+    clearTimeout(this._toastT);
+    this._toastT = setTimeout(() => t.classList.add('hidden'), ms);
+  }
+
+  // ---------- coordinates ----------
+  toWorld(X, Y) { return [(X - this.view.tx) / this.view.s, (Y - this.view.ty) / this.view.s]; }
+  toScreen(x, y) { return [x * this.view.s + this.view.tx, y * this.view.s + this.view.ty]; }
+  evPos(e) { const r = this.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+
+  // ---------- history ----------
+  stacks() {
+    const id = this.page.id;
+    if (!this.undo.has(id)) { this.undo.set(id, []); this.redo.set(id, []); }
+    return [this.undo.get(id), this.redo.get(id)];
+  }
+  checkpoint() {
+    const [u, r] = this.stacks();
+    u.push(ser(this.objects));
+    if (u.length > 80) u.shift();
+    r.length = 0;
+  }
+  changed() { this.dirty(); this.app.changed(this); }
+  doUndo() {
+    const [u, r] = this.stacks();
+    if (!u.length) return;
+    r.push(ser(this.objects));
+    this.page.objects = JSON.parse(u.pop());
+    this.afterRestore();
+  }
+  doRedo() {
+    const [u, r] = this.stacks();
+    if (!r.length) return;
+    u.push(ser(this.objects));
+    this.page.objects = JSON.parse(r.pop());
+    this.afterRestore();
+  }
+  afterRestore() {
+    this.sel.clear();
+    if (this.active && !this.find(this.active)) this.setActive(null);
+    else if (this.active) this.setActive(this.active, true);
+    this.pending = [];
+    this.changed();
+  }
+  find(id) { return this.objects.find((o) => o.id === id); }
+
+  // ---------- pages ----------
+  gotoPage(i) {
+    if (i < 0 || i >= this.doc.pages.length) return;
+    this.doc.page = i;
+    this.sel.clear();
+    this.setActive(null);
+    this.pending = [];
+    this.syncUI();
+    this.changed();
+  }
+  addPage() {
+    const p = newPage();
+    p.bg = this.page.bg; p.pattern = this.page.pattern;
+    this.doc.pages.splice(this.doc.page + 1, 0, p);
+    this.gotoPage(this.doc.page + 1);
+  }
+  clearPage() {
+    if (!this.objects.length) return;
+    this.checkpoint();
+    this.page.objects = [];
+    this.setActive(null);
+    this.sel.clear();
+    this.changed();
+    this.toast('Page cleared — Undo to restore');
+  }
+
+  // ---------- rendering ----------
+  dirty() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame((t) => { this._raf = 0; this.render(t); });
+  }
+  render(t) {
+    const now = t || performance.now();
+    const dt = this._lastT ? Math.min(0.25, (now - this._lastT) / 1000) : 0.016;
+    this._lastT = now;
+    this.step(dt);
+    const { ctx, dpr, view } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bg = this.bg;
+    ctx.fillStyle = bg.fill;
+    ctx.fillRect(0, 0, this.W, this.H);
+    this.drawPattern();
+    const drag = this.dragSel;
+    for (const o of this.objects) {
+      const moving = drag && this.sel.has(o.id);
+      ctx.save();
+      if (moving) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const [ax, ay] = this.toScreen(drag.ox, drag.oy);
+        ctx.translate(ax + drag.dx * view.s, ay + drag.dy * view.s);
+        ctx.scale(drag.k, drag.k);
+        ctx.translate(-ax, -ay);
+      }
+      this.drawObject(o);
+      ctx.restore();
+    }
+    // live stroke
+    if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
+    // lasso
+    if (this.lasso && this.lasso.length > 1) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.beginPath();
+      this.lasso.forEach((p, i) => { const [X, Y] = this.toScreen(...p); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(74,163,255,0.08)';
+      ctx.fill();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = '#4aa3ff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    // selection box
+    if (this.sel.size) {
+      const b = this.selBox();
+      if (b) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        let [x0, y0] = this.toScreen(b.minX, b.minY), [x1, y1] = this.toScreen(b.maxX, b.maxY);
+        if (drag) {
+          const [ax, ay] = this.toScreen(drag.ox, drag.oy);
+          const f = (X, Y) => [ax + drag.dx * view.s + (X - ax) * drag.k, ay + drag.dy * view.s + (Y - ay) * drag.k];
+          [x0, y0] = f(x0, y0); [x1, y1] = f(x1, y1);
+        }
+        ctx.strokeStyle = '#4aa3ff';
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x0 - 6, y0 - 6, x1 - x0 + 12, y1 - y0 + 12);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#4aa3ff';
+        ctx.beginPath(); ctx.arc(x1 + 6, y1 + 6, 7, 0, 7); ctx.fill();
+        this.selScreen = { x0: x0 - 6, y0: y0 - 6, x1: x1 + 6, y1: y1 + 6 };
+      }
+    } else this.selScreen = null;
+    // eraser cursor
+    if (this.tool === 'eraser' && this.eraserAt) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.beginPath();
+      ctx.arc(this.eraserAt[0], this.eraserAt[1], this.eraserR(), 0, 7);
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    this.positionOverlays();
+    if (this.anim.size) this.dirty();
+  }
+  drawPattern() {
+    const p = this.page.pattern;
+    if (!p || p === 'none') return;
+    const { ctx } = this;
+    const step = 40 * this.view.s;
+    if (step < 8) return;
+    ctx.strokeStyle = this.bg.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const ox = ((this.view.tx % step) + step) % step, oy = ((this.view.ty % step) + step) % step;
+    if (p === 'grid') for (let x = ox; x < this.W; x += step) { ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, this.H); }
+    for (let y = oy; y < this.H; y += step) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(this.W, Math.round(y) + 0.5); }
+    ctx.stroke();
+  }
+  inkColor(c) {
+    const white = this.page.bg === 'white';
+    if (white && c.toLowerCase() === '#ffffff') return '#1b1f23';
+    if (!white && c.toLowerCase() === '#111111') return '#cfd6dc';
+    return c;
+  }
+  drawObject(o) {
+    switch (o.type) {
+      case 'stroke': return this.drawStroke(o);
+      case 'graph': return this.drawGraphObj(o);
+      case 'solid': return this.drawSolidObj(o);
+      case 'text': return this.drawText(o);
+      case 'tag': return this.drawTag(o);
+    }
+  }
+  drawStroke(o) {
+    const { ctx, dpr, view } = this;
+    const pts = o.pts;
+    if (!pts.length) return;
+    ctx.setTransform(ctx.getTransform().multiply(new DOMMatrix([view.s, 0, 0, view.s, view.tx, view.ty])));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = this.inkColor(o.color);
+    ctx.lineWidth = o.width;
+    if (o.hl) { ctx.globalAlpha = 0.35; ctx.lineWidth = o.width * 4; ctx.lineCap = 'butt'; }
+    ctx.beginPath();
+    if (pts.length === 1) {
+      ctx.arc(pts[0][0], pts[0][1], o.width / 2, 0, 7);
+      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fill();
+    } else {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+        ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+      }
+      ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    void dpr;
+  }
+  screenRect(o) {
+    const [x, y] = this.toScreen(o.x, o.y);
+    return [x, y, o.w * this.view.s, o.h * this.view.s];
+  }
+  drawGraphObj(o) {
+    const [x, y, w, h] = this.screenRect(o);
+    if (x > this.W || y > this.H || x + w < 0 || y + h < 0) return;
+    const hov = this.hover && this.hover.id === o.id ? this.hover : null;
+    drawGraph(this.ctx, o, x, y, w, h, this.view.s, hov);
+  }
+  geom(o) {
+    const key = o.kind + JSON.stringify(o.dims);
+    let g = this.geomCache.get(o.id);
+    if (!g || g.key !== key) {
+      const P = buildSolid(o.kind, o.dims);
+      const norm = Math.max(...P.V.map((v) => Math.hypot(...v)));
+      g = { key, P, norm, net: buildNet(P) };
+      this.geomCache.set(o.id, g);
+    }
+    return g;
+  }
+  drawSolidObj(o) {
+    const g = this.geom(o);
+    const [cx, cy] = this.toScreen(o.x, o.y);
+    const S = (o.size * this.view.s) / (2 * g.norm) * 0.82;
+    const ctx = this.ctx;
+    const ink = this.inkColor(o.color || '#ffffff');
+    const res = drawSolid(ctx, { ...o, color: ink }, g, cx, cy, S);
+    o._sec = res.sec;
+    // section handle + true shape
+    if (res.sec && res.sec.poly && !(o.unfold && o.unfold.t > 0.001)) {
+      if (!o.split) {
+        const c = res.sec.poly.poly.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map((v) => v / res.sec.poly.poly.length);
+        const p = res.proj(c);
+        o._handle = [p.x, p.y];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 9, 0, 7);
+        ctx.fillStyle = '#3ddc97';
+        ctx.fill();
+        ctx.strokeStyle = '#0d2a1d';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        // normal direction arrow
+        const n = res.sec.n, k = g.norm * 0.35;
+        const q = res.proj([c[0] + n[0] * k, c[1] + n[1] * k, c[2] + n[2] * k]);
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
+        ctx.strokeStyle = '#3ddc97'; ctx.lineWidth = 2.5; ctx.stroke();
+        o._normalScreen = [q.x - p.x, q.y - p.y];
+      } else o._handle = null;
+      // true shape goes on whichever side of the solid has more room
+      const half = o.size * this.view.s * 0.5;
+      const roomL = cx - half - 8, roomR = this.W - 56 - (cx + half);
+      const room = Math.max(roomL, roomR);
+      const tsSize = clamp(Math.min(o.size * this.view.s * 0.38, room * 0.75), 40, o.size * this.view.s * 0.38);
+      const tsx = roomL >= roomR ? Math.min(cx - half - tsSize * 0.75, cx - o.size * this.view.s * 0.6) : Math.max(cx + half + tsSize * 0.75, cx + o.size * this.view.s * 0.6);
+      const tsy = cy;
+      const name = drawTrueShape(ctx, res.sec, tsx, tsy, tsSize, ['cylinder', 'cone', 'sphere', 'frustum'].includes(o.kind));
+      const nameEl = this.active === o.id && this.overlay.querySelector('.objpanel .secname');
+      if (nameEl && nameEl.textContent !== name) nameEl.textContent = name;
+      ctx.font = `${Math.max(11, 13 * this.view.s)}px system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.textAlign = 'center';
+      ctx.fillText(name, tsx, tsy + tsSize * 0.75);
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillText(`area ≈ ${fmtNum(Math.round(res.sec.poly.area * 100) / 100)}`, tsx, tsy + tsSize * 0.75 + 17);
+      o._secName = name;
+    } else o._handle = null;
+  }
+  drawText(o) {
+    const { ctx } = this;
+    const [x, y] = this.toScreen(o.x, o.y);
+    const fs = o.size * this.view.s;
+    ctx.font = `${fs}px "Segoe UI", system-ui, sans-serif`;
+    ctx.fillStyle = this.inkColor(o.color);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const lines = o.text.split('\n');
+    let w = 0;
+    lines.forEach((l, i) => { ctx.fillText(l, x, y + i * fs * 1.25); w = Math.max(w, ctx.measureText(l).width); });
+    o.w = w / this.view.s; o.h = (lines.length * fs * 1.25) / this.view.s;
+  }
+  drawTag(o) {
+    const { ctx } = this;
+    const [x, y] = this.toScreen(o.x, o.y);
+    const fs = 14;
+    ctx.font = `italic ${fs}px "Times New Roman", serif`;
+    const txt = o.label;
+    const w = ctx.measureText(txt).width + 30;
+    ctx.fillStyle = 'rgba(10,16,22,0.55)';
+    ctx.strokeStyle = o.color || 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y - 12, w, 24, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = o.color || '#9fe7c3';
+    ctx.beginPath(); ctx.arc(x + 12, y, 4, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillText(txt, x + 21, y + 1);
+    o._sw = w; // screen width
+  }
+
+  // ---------- object geometry ----------
+  objBox(o) {
+    switch (o.type) {
+      case 'stroke': {
+        const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
+        return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
+      }
+      case 'graph': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
+      case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
+      case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }
+    }
+  }
+  selBox() {
+    const bs = [...this.sel].map((id) => this.find(id)).filter(Boolean).map((o) => this.objBox(o));
+    return bs.length ? unionBox(bs) : null;
+  }
+  hitObject(wx, wy, types) {
+    const tol = 8 / this.view.s;
+    for (let i = this.objects.length - 1; i >= 0; i--) {
+      const o = this.objects[i];
+      if (types && !types.includes(o.type)) continue;
+      const b = this.objBox(o);
+      if (wx < b.minX - tol || wx > b.maxX + tol || wy < b.minY - tol || wy > b.maxY + tol) continue;
+      if (o.type === 'stroke') {
+        const r = o.width / 2 + tol;
+        for (let k = 1; k < o.pts.length; k++) {
+          const a = o.pts[k - 1], c = o.pts[k];
+          const dx = c[0] - a[0], dy = c[1] - a[1], L2 = dx * dx + dy * dy;
+          let t = L2 ? ((wx - a[0]) * dx + (wy - a[1]) * dy) / L2 : 0;
+          t = clamp(t, 0, 1);
+          if (Math.hypot(wx - a[0] - t * dx, wy - a[1] - t * dy) < r) return o;
+        }
+        continue;
+      }
+      return o;
+    }
+    return null;
+  }
+
+  // ---------- input ----------
+  onDown(e) {
+    try { this.canvas.setPointerCapture(e.pointerId); } catch {}
+    const [X, Y] = this.evPos(e);
+    this.pointers.set(e.pointerId, { X, Y, type: e.pointerType });
+    this.closeRadial();
+    clearTimeout(this.smartTimer);
+    const touches = [...this.pointers.values()].filter((p) => p.type === 'touch');
+    if (touches.length === 2) {
+      // two-finger gesture: cancel stroke, start pinch
+      if (this.live) { this.live = null; }
+      this.lasso = null;
+      this.gesture = this.startPinch();
+      this.mode = 'pinch';
+      return;
+    }
+    if (this.pointers.size > 1) return;
+    const [wx, wy] = this.toWorld(X, Y);
+    this.downAt = { X, Y, wx, wy, t: performance.now() };
+    if (e.button === 1 || this.spaceDown || this.tool === 'hand' || e.button === 2) { this.mode = 'pan'; this.canvas.style.cursor = 'grabbing'; return; }
+
+    // object interaction (smart pen / select / touch)
+    const interactive = this.tool === 'smart' || this.tool === 'select' || e.pointerType === 'touch';
+    if (this.tool === 'select') {
+      if (this.selScreen && this.sel.size) {
+        const s = this.selScreen;
+        if (Math.hypot(X - s.x1, Y - s.y1) < 14) { return this.startSelDrag('scale', wx, wy); }
+        if (X > s.x0 && X < s.x1 && Y > s.y0 && Y < s.y1) return this.startSelDrag('move', wx, wy);
+      }
+      const hit = this.hitObject(wx, wy);
+      if (hit) {
+        if (!e.shiftKey) this.sel.clear();
+        this.sel.add(hit.id);
+        if (hit.type === 'graph' || hit.type === 'solid') this.setActive(hit.id);
+        this.dirty();
+        return this.startSelDrag('move', wx, wy);
+      }
+      this.sel.clear();
+      this.setActive(null);
+      this.lasso = [[wx, wy]];
+      this.mode = 'lasso';
+      this.syncSelBar();
+      return;
+    }
+    if (interactive && this.tool !== 'eraser') {
+      const hit = this.hitObject(wx, wy, ['graph', 'solid', 'tag', 'text']);
+      if (hit) return this.startInteract(hit, X, Y, wx, wy, e);
+    }
+    if (this.tool === 'eraser') {
+      this.checkpoint();
+      this.erasedAny = false;
+      this.mode = 'erase';
+      this.eraseAt(wx, wy);
+      return;
+    }
+    if (this.tool === 'text') { this.mode = null; this.editText(null, wx, wy); return; }
+    if (['smart', 'pen', 'hl'].includes(this.tool)) {
+      this.live = { type: 'stroke', id: uid(), pts: [[wx, wy]], color: this.color, width: this.width, hl: this.tool === 'hl', smart: this.tool === 'smart' };
+      this.mode = 'draw';
+      this.dirty();
+    }
+  }
+  onMove(e) {
+    const [X, Y] = this.evPos(e);
+    const p = this.pointers.get(e.pointerId);
+    if (this.tool === 'eraser') { this.eraserAt = [X, Y]; this.dirty(); }
+    if (!p) {
+      // hover for graph tracing
+      const [wx, wy] = this.toWorld(X, Y);
+      const g = this.hitObject(wx, wy, ['graph']);
+      const prev = this.hover;
+      this.hover = g ? { id: g.id, X, Y, inside: true } : null;
+      if (g || prev) this.dirty();
+      return;
+    }
+    const lastX = p.X, lastY = p.Y;
+    p.X = X; p.Y = Y;
+    const [wx, wy] = this.toWorld(X, Y);
+    switch (this.mode) {
+      case 'pinch': return this.updatePinch();
+      case 'pan': this.view.tx += X - lastX; this.view.ty += Y - lastY; this.dirty(); return;
+      case 'draw': {
+        let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+        if (!evs.length) evs = [e];
+        for (const ev of evs) {
+          const [cx, cy] = this.evPos(ev);
+          const w = this.toWorld(cx, cy);
+          const last = this.live.pts[this.live.pts.length - 1];
+          if (Math.hypot(w[0] - last[0], w[1] - last[1]) * this.view.s > 1.2) this.live.pts.push(w);
+        }
+        this.dirty();
+        return;
+      }
+      case 'lasso': this.lasso.push([wx, wy]); this.dirty(); return;
+      case 'erase': this.eraseAt(wx, wy); return;
+      case 'selmove': {
+        const d = this.dragSel;
+        if (d.kind === 'move') { d.dx = wx - d.sx; d.dy = wy - d.sy; }
+        else { const b = d.b; d.k = Math.max(0.1, (Math.max(wx - b.minX, 1) / Math.max(d.sx - b.minX, 1) + Math.max(wy - b.minY, 1) / Math.max(d.sy - b.minY, 1)) / 2); }
+        this.dirty();
+        return;
+      }
+      case 'interact': return this.updateInteract(X, Y, lastX, lastY, wx, wy, e);
+    }
+  }
+  onUp(e, cancel) {
+    const p = this.pointers.get(e.pointerId);
+    this.pointers.delete(e.pointerId);
+    if (!p) return;
+    if (this.mode === 'pinch') { if (this.pointers.size < 2) { this.mode = null; this.gesture = null; this.changed(); } return; }
+    switch (this.mode) {
+      case 'pan': this.syncUI(); this.app.changed(this); break;
+      case 'draw': {
+        const s = this.live;
+        this.live = null;
+        if (!cancel && s && s.pts.length) {
+          if (s.pts.length === 1) s.pts.push([s.pts[0][0] + 0.01, s.pts[0][1]]);
+          this.checkpoint();
+          const smart = s.smart;
+          delete s.smart;
+          this.objects.push(s);
+          if (smart) {
+            this.pending.push({ id: s.id, t: performance.now() });
+            this.scheduleSmart();
+          } else if (this.app.settings.shapesPen && this.tool === 'pen') this.trySnap([s]);
+          this.changed();
+        }
+        break;
+      }
+      case 'lasso': this.finishLasso(); break;
+      case 'erase': if (!this.erasedAny) this.stacks()[0].pop(); else this.changed(); break;
+      case 'selmove': this.commitSelDrag(); break;
+      case 'interact': this.endInteract(); break;
+    }
+    this.mode = null;
+    if (this.pending.length && this.pointers.size === 0) this.scheduleSmart();
+  }
+  onWheel(e) {
+    e.preventDefault();
+    const [X, Y] = this.evPos(e);
+    const [wx, wy] = this.toWorld(X, Y);
+    const g = !e.ctrlKey && this.hitObject(wx, wy, ['graph']);
+    if (g && (this.tool === 'smart' || this.tool === 'select')) {
+      const [sx, sy, sw, sh] = this.screenRect(g);
+      const ppu = ppuOf(g, g.w) * this.view.s;
+      const ux = g.view.cx + (X - sx - sw / 2) / ppu, uy = g.view.cy - (Y - sy - sh / 2) / ppu;
+      const k = Math.exp(-e.deltaY * 0.0015);
+      g.view.ppu = clamp(ppuOf(g, g.w) * k, 2, 5000);
+      const ppu2 = g.view.ppu * this.view.s;
+      g.view.cx = ux - (X - sx - sw / 2) / ppu2;
+      g.view.cy = uy + (Y - sy - sh / 2) / ppu2;
+      this.changed();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      this.zoomAt(X, Y, Math.exp(-e.deltaY * 0.0025));
+    } else if (e.shiftKey) {
+      this.view.tx -= e.deltaY; this.dirty();
+    } else {
+      // mouse wheel zooms, trackpad scroll pans
+      if (Math.abs(e.deltaY) >= 40 && e.deltaX === 0) this.zoomAt(X, Y, Math.exp(-e.deltaY * 0.0015));
+      else { this.view.tx -= e.deltaX; this.view.ty -= e.deltaY; this.dirty(); }
+    }
+  }
+  zoomAt(X, Y, k) {
+    const s2 = clamp(this.view.s * k, 0.15, 8);
+    k = s2 / this.view.s;
+    this.view.tx = X - (X - this.view.tx) * k;
+    this.view.ty = Y - (Y - this.view.ty) * k;
+    this.view.s = s2;
+    this.dirty();
+  }
+  onDbl(e) {
+    const [X, Y] = this.evPos(e);
+    const [wx, wy] = this.toWorld(X, Y);
+    const t = this.hitObject(wx, wy, ['text', 'tag']);
+    if (t && t.type === 'text') this.editText(t);
+    else if (t && t.type === 'tag') this.editTag(t);
+  }
+  startPinch() {
+    const [a, b] = [...this.pointers.values()];
+    return { d: Math.hypot(a.X - b.X, a.Y - b.Y), mx: (a.X + b.X) / 2, my: (a.Y + b.Y) / 2 };
+  }
+  updatePinch() {
+    const pts = [...this.pointers.values()];
+    if (pts.length < 2 || !this.gesture) return;
+    const [a, b] = pts;
+    const d = Math.hypot(a.X - b.X, a.Y - b.Y), mx = (a.X + b.X) / 2, my = (a.Y + b.Y) / 2;
+    const g = this.gesture;
+    this.view.tx += mx - g.mx; this.view.ty += my - g.my;
+    this.zoomAt(mx, my, d / (g.d || 1));
+    this.gesture = { d, mx, my };
+  }
+
+  // ---------- selection ----------
+  startSelDrag(kind, wx, wy) {
+    const b = this.selBox();
+    if (!b) return;
+    this.mode = 'selmove';
+    this.dragSel = { kind, sx: wx, sy: wy, dx: 0, dy: 0, k: 1, ox: b.minX, oy: b.minY, b };
+    this.syncSelBar(true);
+  }
+  commitSelDrag() {
+    const d = this.dragSel;
+    this.dragSel = null;
+    if (!d || (Math.abs(d.dx) < 0.01 && Math.abs(d.dy) < 0.01 && Math.abs(d.k - 1) < 0.001)) { this.syncSelBar(); this.dirty(); return; }
+    this.checkpoint();
+    const f = (x, y) => [d.ox + d.dx + (x - d.ox) * d.k, d.oy + d.dy + (y - d.oy) * d.k];
+    for (const id of this.sel) {
+      const o = this.find(id);
+      if (!o) continue;
+      if (o.type === 'stroke') { o.pts = o.pts.map((p) => f(p[0], p[1])); o.width *= d.k; }
+      else if (o.type === 'graph') { [o.x, o.y] = f(o.x, o.y); o.w *= d.k; o.h *= d.k; }
+      else if (o.type === 'solid') { [o.x, o.y] = f(o.x, o.y); o.size *= d.k; }
+      else if (o.type === 'text') { [o.x, o.y] = f(o.x, o.y); o.size *= d.k; }
+      else if (o.type === 'tag') { [o.x, o.y] = f(o.x, o.y); }
+    }
+    this.syncSelBar();
+    this.changed();
+  }
+  finishLasso() {
+    const poly = this.lasso;
+    this.lasso = null;
+    if (!poly || poly.length < 3) { this.dirty(); return; }
+    for (const o of this.objects) {
+      if (o.type === 'stroke') {
+        const inside = o.pts.filter((p) => pointInPoly(p, poly)).length;
+        if (inside / o.pts.length > 0.6) this.sel.add(o.id);
+      } else {
+        const b = this.objBox(o);
+        if (pointInPoly([b.cx, b.cy], poly)) this.sel.add(o.id);
+      }
+    }
+    this.syncSelBar();
+    this.dirty();
+  }
+  syncSelBar(hide) {
+    let bar = this.overlay.querySelector('.selbar');
+    if (!this.sel.size || hide) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.className = 'objbar selbar';
+      bar.innerHTML = `
+        <button data-s="convert" title="Recognize selected ink (math → graph, sketch → 3D, shape → clean shape)">✨ Recognize</button>
+        <button data-s="dup" title="Duplicate">⧉</button>
+        <button data-s="front" title="Bring to front">⬆</button>
+        <button data-s="del" title="Delete">🗑</button>`;
+      bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+      bar.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-s]');
+        if (!b) return;
+        const a = b.dataset.s;
+        const objs = [...this.sel].map((id) => this.find(id)).filter(Boolean);
+        if (a === 'del') { this.checkpoint(); this.page.objects = this.objects.filter((o) => !this.sel.has(o.id)); this.sel.clear(); this.setActive(null); }
+        if (a === 'dup') {
+          this.checkpoint();
+          const off = 30 / this.view.s;
+          const copies = objs.map((o) => {
+            const c = JSON.parse(ser(o));
+            c.id = uid();
+            if (c.pts) c.pts = c.pts.map((p) => [p[0] + off, p[1] + off]);
+            else { c.x += off; c.y += off; }
+            return c;
+          });
+          this.objects.push(...copies);
+          this.sel = new Set(copies.map((c) => c.id));
+        }
+        if (a === 'front') { this.checkpoint(); this.page.objects = this.objects.filter((o) => !this.sel.has(o.id)).concat(objs); }
+        if (a === 'convert') {
+          const strokes = objs.filter((o) => o.type === 'stroke');
+          if (strokes.length) { this.sel.clear(); this.recognize(strokes, true); }
+        }
+        this.syncSelBar();
+        this.changed();
+      });
+      this.overlay.appendChild(bar);
+    }
+    this.dirty();
+  }
+  recolorSelection(c) {
+    if (this.tool !== 'select' || !this.sel.size) return;
+    this.checkpoint();
+    for (const id of this.sel) { const o = this.find(id); if (o && (o.type === 'stroke' || o.type === 'text')) o.color = c; else if (o && o.type === 'solid') o.color = c; }
+    this.changed();
+  }
+
+  // ---------- eraser ----------
+  eraserR() { return 14 + this.width * 2; }
+  eraseAt(wx, wy) {
+    const r = this.eraserR() / this.view.s;
+    const out = [];
+    let changed = false;
+    for (const o of this.objects) {
+      if (o.type === 'text' || o.type === 'tag') {
+        const b = this.objBox(o);
+        if (wx > b.minX - r && wx < b.maxX + r && wy > b.minY - r && wy < b.maxY + r) { changed = true; continue; }
+        out.push(o); continue;
+      }
+      if (o.type !== 'stroke') { out.push(o); continue; }
+      const b = this.objBox(o);
+      if (wx < b.minX - r || wx > b.maxX + r || wy < b.minY - r || wy > b.maxY + r) { out.push(o); continue; }
+      let piece = [], hit = false;
+      const pieces = [];
+      const pts = densifyPts(o.pts, r / 2);
+      for (const p of pts) {
+        if (Math.hypot(p[0] - wx, p[1] - wy) < r + o.width / 2) { hit = true; if (piece.length > 1) pieces.push(piece); piece = []; }
+        else piece.push(p);
+      }
+      if (piece.length > 1) pieces.push(piece);
+      if (!hit) { out.push(o); continue; }
+      changed = true;
+      for (const pc of pieces) out.push({ ...o, id: uid(), pts: pc });
+    }
+    if (changed) { this.page.objects = out; this.erasedAny = true; this.dirty(); }
+  }
+
+  // ---------- text ----------
+  editText(o, wx, wy) {
+    const isNew = !o;
+    if (isNew) o = { type: 'text', id: uid(), x: wx, y: wy - 12 / this.view.s, text: '', color: this.color, size: 24 / this.view.s };
+    const ta = document.createElement('textarea');
+    ta.className = 'text-edit';
+    const [X, Y] = this.toScreen(o.x, o.y);
+    Object.assign(ta.style, { left: X + 'px', top: Y + 'px', fontSize: o.size * this.view.s + 'px', color: this.inkColor(o.color) });
+    ta.value = o.text;
+    this.overlay.appendChild(ta);
+    o._editing = true;
+    const oldText = o.text;
+    if (!isNew) { o.text = ''; this.dirty(); }
+    setTimeout(() => ta.focus(), 0);
+    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; ta.style.width = Math.max(120, ta.value.split('\n').reduce((m, l) => Math.max(m, l.length), 0) * o.size * this.view.s * 0.6) + 'px'; };
+    ta.addEventListener('input', fit);
+    fit();
+    const done = () => {
+      ta.remove();
+      delete o._editing;
+      const txt = ta.value.replace(/\s+$/, '');
+      if (isNew) {
+        if (txt) { this.checkpoint(); o.text = txt; this.objects.push(o); }
+      } else {
+        o.text = oldText;
+        if (txt !== oldText) { this.checkpoint(); if (txt) o.text = txt; else this.page.objects = this.objects.filter((x) => x !== o); }
+      }
+      this.changed();
+    };
+    ta.addEventListener('blur', done);
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') ta.blur(); e.stopPropagation(); });
+  }
+
+  // ---------- smart pen ----------
+  scheduleSmart() {
+    clearTimeout(this.smartTimer);
+    this.smartTimer = setTimeout(() => this.processSmart(), this.app.settings.delay);
+  }
+  processSmart() {
+    if (this.mode === 'draw') return this.scheduleSmart();
+    const now = performance.now();
+    this.pending = this.pending.filter((p) => now - p.t < 25000 && this.find(p.id));
+    const strokes = this.pending.map((p) => this.find(p.id));
+    if (!strokes.length) return;
+    this.recognize(strokes, false);
+  }
+  // cluster strokes spatially
+  clusters(strokes) {
+    const boxes = strokes.map((s) => bbox(s.pts));
+    const sizes = boxes.map((b) => Math.max(b.w, b.h));
+    const gapT = Math.max(28 / this.view.s, median(sizes) * 0.9);
+    const parent = strokes.map((_, i) => i);
+    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < strokes.length; i++) for (let j = i + 1; j < strokes.length; j++)
+      if (boxGap(boxes[i], boxes[j]) < gapT) parent[find(i)] = find(j);
+    const groups = new Map();
+    strokes.forEach((s, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); });
+    return [...groups.values()];
+  }
+  recognize(strokes, manual) {
+    const S = this.app.settings;
+    const consumed = new Set();
+    let did = false;
+    for (const cl of this.clusters(strokes)) {
+      // ---- math ----
+      if (S.math) {
+        const mathRes = this.tryMath(cl, manual);
+        if (mathRes) { mathRes.forEach((id) => consumed.add(id)); did = true; continue; }
+      }
+      // ---- 3D ----
+      if (S.solids && cl.length >= 2) {
+        const r = recognizeSolid(cl.map((s) => s.pts));
+        if (r && r.confidence >= (manual ? 0.5 : 0.62)) {
+          this.checkpoint();
+          const ids = new Set(cl.map((s) => s.id));
+          this.page.objects = this.objects.filter((o) => !ids.has(o.id));
+          const dims = defaultDims(r.kind);
+          if (r.kind === 'cuboid' && r.dims.w) Object.assign(dims, { w: +(r.dims.w * 1.6).toFixed(1), h: +(r.dims.h * 1.6).toFixed(1), d: 1.6 });
+          if (r.kind === 'cylinder' && r.dims.h) dims.h = clamp(+(r.dims.h).toFixed(1), 0.6, 5);
+          if (r.kind === 'cone' && r.dims.h) dims.h = clamp(+(r.dims.h * dims.r).toFixed(1), 0.6, 5);
+          const o = this.newSolid(r.kind, r.box.cx, r.box.cy, Math.max(r.box.w, r.box.h) * 1.15, dims, cl[0].color);
+          this.objects.push(o);
+          this.setActive(o.id);
+          cl.forEach((s) => consumed.add(s.id));
+          this.toast(`Recognized <b>${SOLID_KINDS[r.kind].name}</b> ${SOLID_KINDS[r.kind].zh} — drag to rotate`);
+          did = true;
+          continue;
+        }
+      }
+      // ---- 2D shapes ----
+      if (S.shapes && cl.length === 1) {
+        if (this.trySnap(cl)) { consumed.add(cl[0].id); did = true; continue; }
+      }
+      if (manual) cl.forEach((s) => consumed.add(s.id));
+    }
+    this.pending = this.pending.filter((p) => !consumed.has(p.id));
+    if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
+    this.changed();
+  }
+  trySnap(cl) {
+    const s = cl[0];
+    const b = bbox(s.pts);
+    if (Math.max(b.w, b.h) * this.view.s < 70) return false;
+    const r = snapShape(s.pts);
+    if (!r) return false;
+    this.checkpoint();
+    s.pts = r.pts;
+    s.shape = r.kind;
+    this.dirty();
+    return true;
+  }
+  tryMath(cl, manual) {
+    const tags = this.objects.filter((o) => o.type === 'tag');
+    const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
+    const results = [];
+    for (let line of lines) {
+      let lb = unionBox(line.map((s) => bbox(s.pts)));
+      // extend an existing recognized line (user paused mid-equation)
+      let tag = tags.find((t) => {
+        const strokes = t.strokeIds.map((id) => this.find(id)).filter(Boolean);
+        if (!strokes.length) return false;
+        const tb = unionBox(strokes.map((s) => bbox(s.pts)));
+        const ov = Math.min(tb.maxY, lb.maxY) - Math.max(tb.minY, lb.minY);
+        const gap = Math.max(lb.minX - tb.maxX, tb.minX - lb.maxX);
+        return ov > 0.4 * Math.min(tb.h, lb.h) && gap < Math.max(tb.h, lb.h) * 2.2;
+      });
+      if (tag) {
+        const extra = tag.strokeIds.map((id) => this.find(id)).filter(Boolean);
+        line = extra.concat(line.filter((s) => !tag.strokeIds.includes(s.id)));
+        lb = unionBox(line.map((s) => bbox(s.pts)));
+      }
+      const r = recognizeLine(line.map((s) => s.pts));
+      const ok = r.eq && r.eq.ok && r.str.includes('=') && /[xy]/.test(r.str);
+      if (!ok) continue;
+      results.push({ line, lb, r, tag });
+    }
+    if (!results.length) return null;
+    this.checkpoint();
+    const consumed = [];
+    for (const { line, lb, r, tag } of results) {
+      let g = tag && this.find(tag.graphId);
+      if (!g) g = this.linkedGraph(lb);
+      let curve;
+      if (tag) {
+        curve = g.curves.find((c) => c.id === tag.curveId);
+        if (curve) { curve.src = r.eq.text; syncParams(g); }
+      }
+      if (!curve) curve = addCurve(g, r.eq.text);
+      if (!curve) continue;
+      const strokeIds = line.map((s) => s.id);
+      if (tag) {
+        Object.assign(tag, { strokeIds, curveId: curve.id, graphId: g.id, src: r.eq.text, label: r.eq.label, alts: r.alts, color: curve.color, x: lb.maxX + 14 / this.view.s, y: lb.cy });
+      } else {
+        this.objects.push({ type: 'tag', id: uid(), x: lb.maxX + 14 / this.view.s, y: lb.cy, strokeIds, graphId: g.id, curveId: curve.id, src: r.eq.text, label: r.eq.label, alts: r.alts, color: curve.color });
+      }
+      consumed.push(...strokeIds);
+      this.setActive(g.id);
+      this.toast(`Plotted <i>${r.eq.html}</i>`);
+    }
+    return consumed;
+  }
+  linkedGraph(lb) {
+    // reuse the most recent graph on this page, else create one beside the writing
+    const graphs = this.objects.filter((o) => o.type === 'graph');
+    if (graphs.length) return graphs[graphs.length - 1];
+    const s = this.view.s;
+    const w = Math.min(520, this.W * 0.45) / s, h = w * 0.72;
+    const [vx0] = this.toWorld(0, 0), [vx1] = this.toWorld(this.W, 0);
+    let x = lb.minX - 30 / s - w;
+    if (x < vx0 + 10 / s) x = lb.maxX + 160 / s;
+    if (x + w > vx1) x = Math.max(vx0 + 10 / s, lb.minX - w - 30 / s);
+    const y = lb.cy - h * 0.4;
+    const g = { ...newGraph(x, y, w, h), id: uid() };
+    this.objects.unshift(g); // behind ink
+    return g;
+  }
+  newSolid(kind, x, y, size, dims, color) {
+    return {
+      type: 'solid', id: uid(), kind, dims: dims || defaultDims(kind), x, y, size,
+      q: DEFAULT_Q.slice(), color: color || '#ffffff', labels: false, style: 'wire', split: false,
+      section: { on: false, az: 0.8, el: 0.6, d: 0.5 }, unfold: { t: 0, target: 0 }, spin: false,
+    };
+  }
+  insertSolid(kind) {
+    this.checkpoint();
+    const [x, y] = this.toWorld(this.W / 2, this.H / 2);
+    const o = this.newSolid(kind, x, y, 300 / this.view.s, null, this.color);
+    this.objects.push(o);
+    this.setActive(o.id);
+    if (this.tool !== 'select') this.setTool('smart');
+    this.changed();
+  }
+  insertGraph(src) {
+    this.checkpoint();
+    const w = Math.min(560, this.W * 0.55) / this.view.s, h = w * 0.7;
+    const [cx, cy] = this.toWorld(this.W / 2, this.H / 2);
+    const g = { ...newGraph(cx - w / 2, cy - h / 2, w, h), id: uid() };
+    if (src) addCurve(g, src);
+    this.objects.push(g);
+    this.setActive(g.id);
+    this.changed();
+    return g;
+  }
+
+  // ---------- object interaction ----------
+  startInteract(o, X, Y, wx, wy, e) {
+    this.mode = 'interact';
+    this.inter = { o, X0: X, Y0: Y, moved: false, kind: null, saved: false };
+    if (o.type === 'tag' || o.type === 'text') { this.inter.kind = 'click'; return; }
+    this.setActive(o.id);
+    if (o.type === 'solid') {
+      if (o._handle && Math.hypot(X - o._handle[0], Y - o._handle[1]) < 16) this.inter.kind = 'section';
+      else if (e.shiftKey) this.inter.kind = 'move';
+      else this.inter.kind = 'rotate';
+      o.spin = false;
+    } else if (o.type === 'graph') {
+      this.inter.kind = e.shiftKey ? 'move' : 'gpan';
+      const [sx, sy, sw, sh] = this.screenRect(o);
+      if (X > sx + sw - 18 && Y > sy + sh - 18) this.inter.kind = 'gresize';
+    }
+  }
+  updateInteract(X, Y, lx, ly, wx, wy) {
+    const it = this.inter;
+    const o = it.o;
+    if (!it.moved && Math.hypot(X - it.X0, Y - it.Y0) < 3) return;
+    if (!it.saved && it.kind !== 'rotate' && it.kind !== 'gpan' && it.kind !== 'click') { this.checkpoint(); it.saved = true; }
+    it.moved = true;
+    const dx = X - lx, dy = Y - ly;
+    switch (it.kind) {
+      case 'rotate': {
+        const len = Math.hypot(dx, dy);
+        if (len > 0) o.q = quat.normalize(quat.mul(quat.axis([dy, dx, 0], len * 0.011), o.q));
+        o._vel = [dx, dy];
+        break;
+      }
+      case 'section': {
+        const n = o._normalScreen || [0, -1];
+        const L = Math.hypot(...n) || 1;
+        const along = (dx * n[0] + dy * n[1]) / L;
+        const g = this.geom(o);
+        const sec = sectionState(g.P, o.section);
+        const units = (along / L) * (g.norm * 0.35);
+        o.section.d = clamp(o.section.d + units / ((sec.hi - sec.lo) || 1), 0.001, 0.999);
+        this.refreshPanels(o);
+        break;
+      }
+      case 'move': o.x += dx / this.view.s; o.y += dy / this.view.s; break;
+      case 'gpan': {
+        const ppu = ppuOf(o, o.w) * this.view.s;
+        o.view.cx -= dx / ppu; o.view.cy += dy / ppu;
+        if (!o.view.ppu) o.view.ppu = ppuOf(o, o.w);
+        break;
+      }
+      case 'gresize': o.w = Math.max(160 / this.view.s, o.w + dx / this.view.s); o.h = Math.max(120 / this.view.s, o.h + dy / this.view.s); break;
+    }
+    this.dirty();
+  }
+  endInteract() {
+    const it = this.inter;
+    this.inter = null;
+    if (!it) return;
+    if (it.kind === 'click' && !it.moved) {
+      if (it.o.type === 'tag') this.editTag(it.o);
+      else if (it.o.type === 'text') this.editText(it.o);
+      return;
+    }
+    if (it.kind === 'rotate' && it.o._vel && Math.hypot(...it.o._vel) > 6) {
+      // fling → keep spinning briefly
+      it.o._fling = { v: it.o._vel.slice(), life: 1 };
+      this.anim.add(it.o.id);
+    }
+    this.changed();
+  }
+  step(dt) {
+    for (const id of [...this.anim]) {
+      const o = this.find(id);
+      if (!o) { this.anim.delete(id); continue; }
+      let live = false;
+      if (o.type === 'solid') {
+        if (o.spin) { o.q = quat.normalize(quat.mul(quat.axis([0, 1, 0], dt * 0.8), o.q)); live = true; }
+        if (o._fling) {
+          const f = o._fling;
+          const len = Math.hypot(...f.v) * f.life;
+          if (len > 0.2) o.q = quat.normalize(quat.mul(quat.axis([f.v[1], f.v[0], 0], len * 0.011), o.q));
+          f.life *= Math.pow(0.04, dt);
+          if (f.life < 0.02) delete o._fling; else live = true;
+        }
+        const u = o.unfold;
+        if (u && Math.abs(u.t - u.target) > 0.001) {
+          u.t += Math.sign(u.target - u.t) * Math.min(Math.abs(u.target - u.t), dt / 1.6);
+          live = true;
+        }
+      }
+      if (o.type === 'graph') {
+        for (const p of Object.values(o.params)) {
+          if (!p.play) continue;
+          p.v += p.dir * (p.max - p.min) * dt * 0.18;
+          if (p.v > p.max) { p.v = p.max; p.dir = -1; }
+          if (p.v < p.min) { p.v = p.min; p.dir = 1; }
+          live = true;
+        }
+        if (live) this.refreshPanels(o, true);
+      }
+      if (!live) { this.anim.delete(id); this.app.changed(this); }
+    }
+  }
+
+  // ---------- object toolbars ----------
+  setActive(id, rebuild) {
+    if (this.active === id && !rebuild) return;
+    this.active = id;
+    this.overlay.querySelectorAll('.objbar:not(.selbar), .objpanel').forEach((n) => n.remove());
+    const o = id && this.find(id);
+    if (!o) { this.active = null; return; }
+    if (o.type === 'solid') this.buildSolidBar(o);
+    if (o.type === 'graph') this.buildGraphBar(o);
+    this.dirty();
+  }
+  positionOverlays() {
+    const o = this.active && this.find(this.active);
+    const bar = this.overlay.querySelector('.objbar:not(.selbar)');
+    if (o && bar) {
+      const b = this.objBox(o);
+      const [x0, y0] = this.toScreen(b.minX, b.minY), [x1, y1] = this.toScreen(b.maxX, b.maxY);
+      const bw = bar.offsetWidth, bh = bar.offsetHeight;
+      let left = (x0 + x1) / 2 - bw / 2, top = y1 + 10;
+      if (top + bh > this.H - 70) top = Math.max(50, y0 - bh - 10);
+      left = clamp(left, 8, this.W - bw - 8);
+      bar.style.transform = `translate(${left}px, ${top}px)`;
+      const panel = this.overlay.querySelector('.objpanel');
+      if (panel) {
+        const pw = panel.offsetWidth, ph = panel.offsetHeight;
+        // beside the object if it fits, else above it, else below its toolbar, else docked top-left
+        let pl = x1 + 14, pt = clamp(y0, 46, Math.max(46, this.H - ph - 70));
+        if (pl + pw > this.W - 56) {
+          pl = x0 - pw - 14;
+          if (pl < 8) {
+            pl = clamp((x0 + x1) / 2 - pw / 2, 8, this.W - pw - 56);
+            if (y0 - ph - 12 >= 46) pt = y0 - ph - 12;
+            else if (top + bh + 6 + ph <= this.H - 64) pt = top + bh + 6;
+            else { pl = 8; pt = 46; }
+          }
+        }
+        if (o.type === 'graph') { pl = clamp(x0, 8, this.W - pw - 8); pt = top + bh + 6; if (pt + ph > this.H - 64) pt = Math.max(46, y0 - ph - bh - 16); }
+        panel.style.transform = `translate(${pl}px, ${pt}px)`;
+      }
+    } else if (bar) bar.remove();
+    const sb = this.overlay.querySelector('.selbar');
+    if (sb && this.selScreen) {
+      const s = this.selScreen;
+      sb.style.transform = `translate(${clamp((s.x0 + s.x1) / 2 - sb.offsetWidth / 2, 8, this.W - sb.offsetWidth - 8)}px, ${Math.max(46, s.y0 - sb.offsetHeight - 10)}px)`;
+    }
+  }
+  bar(html, onClick) {
+    const bar = document.createElement('div');
+    bar.className = 'objbar';
+    bar.innerHTML = html;
+    bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+    bar.addEventListener('click', onClick);
+    this.overlay.appendChild(bar);
+    return bar;
+  }
+  panel(html) {
+    this.overlay.querySelectorAll('.objpanel').forEach((n) => n.remove());
+    if (!html) return null;
+    const p = document.createElement('div');
+    p.className = 'objpanel';
+    p.innerHTML = html;
+    p.addEventListener('pointerdown', (e) => e.stopPropagation());
+    p.addEventListener('wheel', (e) => e.stopPropagation());
+    this.overlay.appendChild(p);
+    return p;
+  }
+  addMoveGrip(bar, o) {
+    const grip = bar.querySelector('[data-a="move"]');
+    grip.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.checkpoint();
+      let lx = e.clientX, ly = e.clientY;
+      const mv = (ev) => {
+        if (o.type === 'solid' || o.type === 'graph') { o.x += (ev.clientX - lx) / this.view.s; o.y += (ev.clientY - ly) / this.view.s; }
+        lx = ev.clientX; ly = ev.clientY;
+        this.dirty();
+      };
+      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); this.changed(); };
+      window.addEventListener('pointermove', mv);
+      window.addEventListener('pointerup', up);
+    });
+  }
+
+  buildSolidBar(o) {
+    const curved = ['cylinder', 'cone', 'sphere', 'frustum'].includes(o.kind);
+    const bar = this.bar(`
+      <button data-a="move" class="grip" title="Drag to move">✥</button>
+      <button data-a="spin" title="Auto-rotate">⟳</button>
+      <button data-a="section" title="Cross-section 截面">◩ Section</button>
+      <button data-a="split" title="Split along the section plane">✂</button>
+      <button data-a="unfold" title="Unfold into a net 展开图" ${o.kind === 'sphere' ? 'disabled' : ''}>⧉ Net</button>
+      <button data-a="labels" title="Vertex labels" ${curved && o.kind !== 'sphere' ? 'disabled' : ''}>A</button>
+      <button data-a="style" title="Wireframe / solid">◐</button>
+      <button data-a="info" title="Measurements">ⓘ</button>
+      <button data-a="kind" title="Change solid">⇄</button>
+      <button data-a="reset" title="Reset view">⌂</button>
+      <button data-a="del" title="Delete">🗑</button>`, (e) => {
+      const b = e.target.closest('[data-a]');
+      if (!b || b.disabled) return;
+      const a = b.dataset.a;
+      if (a === 'move') return;
+      if (a !== 'spin' && a !== 'info' && a !== 'kind') this.checkpoint();
+      switch (a) {
+        case 'spin': o.spin = !o.spin; if (o.spin) this.anim.add(o.id); break;
+        case 'section': o.section.on = !o.section.on; if (!o.section.on) o.split = false; this.panelMode = o.section.on ? 'section' : null; break;
+        case 'split': if (!o.section.on) { o.section.on = true; } o.split = !o.split; this.panelMode = 'section'; break;
+        case 'unfold': o.unfold.target = o.unfold.target ? 0 : 1; if (o.unfold.target) { o.section.on = false; o.split = false; } this.anim.add(o.id); break;
+        case 'labels': o.labels = !o.labels; break;
+        case 'style': o.style = o.style === 'solid' ? 'wire' : 'solid'; break;
+        case 'info': this.panelMode = this.panelMode === 'info' ? null : 'info'; break;
+        case 'kind': this.panelMode = this.panelMode === 'kind' ? null : 'kind'; break;
+        case 'reset': o.q = DEFAULT_Q.slice(); o.spin = false; o.unfold.target = 0; this.anim.add(o.id); break;
+        case 'del': this.page.objects = this.objects.filter((x) => x !== o); this.setActive(null); this.changed(); return;
+      }
+      this.syncSolidBar(o);
+      this.refreshPanels(o);
+      this.changed();
+    });
+    this.addMoveGrip(bar, o);
+    this.panelMode = o.section.on ? 'section' : null;
+    this.syncSolidBar(o);
+    this.refreshPanels(o);
+  }
+  syncSolidBar(o) {
+    const bar = this.overlay.querySelector('.objbar:not(.selbar)');
+    if (!bar) return;
+    const on = { spin: o.spin, section: o.section.on, split: o.split, unfold: o.unfold.target > 0, labels: o.labels, style: o.style === 'solid', info: this.panelMode === 'info', kind: this.panelMode === 'kind' };
+    bar.querySelectorAll('[data-a]').forEach((b) => b.classList.toggle('on', !!on[b.dataset.a]));
+  }
+  refreshPanels(o, light) {
+    if (!o || this.active !== o.id) return;
+    if (o.type === 'graph') return this.refreshGraphPanel(o, light);
+    const mode = this.panelMode;
+    const existing = this.overlay.querySelector('.objpanel');
+    if (existing && existing.dataset.mode === mode && mode === 'section') {
+      // live update values only
+      existing.querySelectorAll('input[data-k]').forEach((inp) => { if (document.activeElement !== inp) inp.value = o.section[inp.dataset.k]; });
+      const nm = existing.querySelector('.secname');
+      if (nm) nm.textContent = o._secName || '';
+      return;
+    }
+    if (!mode) { this.panel(null); return; }
+    let html = '';
+    const g = this.geom(o);
+    if (mode === 'section') {
+      const presets = [3, 4, 5, 6].map((k) => ({ k, p: findSectionPreset(g.P, k) })).filter((x) => x.p);
+      const pname = { 3: '△ Triangle', 4: '▭ Quad', 5: '⬠ Pentagon', 6: '⬡ Hexagon' };
+      html = `<div class="ph">Cross-section 截面 <span class="secname">${o._secName || ''}</span></div>
+        <label>Position<input type="range" min="0.001" max="0.999" step="0.001" data-k="d" value="${o.section.d}"></label>
+        <label>Tilt<input type="range" min="-1.5707" max="1.5707" step="0.01" data-k="el" value="${o.section.el}"></label>
+        <label>Turn<input type="range" min="-3.1416" max="3.1416" step="0.01" data-k="az" value="${o.section.az}"></label>
+        <div class="row">${presets.map((x) => `<button data-preset="${x.k}">${pname[x.k]}</button>`).join('')}
+        <button data-preset="h">— Horizontal</button><button data-preset="v">| Vertical</button></div>
+        <div class="hint">Drag the green dot on the solid to slide the plane.</div>`;
+    } else if (mode === 'info') {
+      const m = measure(o.kind, o.dims), c = counts(g.P);
+      const dims = Object.keys(o.dims).map((k) => `<label>${DIM_LABELS[k] || k}<input type="range" min="0.4" max="5" step="0.1" data-dim="${k}" value="${o.dims[k]}"><b>${o.dims[k]}</b></label>`).join('');
+      html = `<div class="ph">${SOLID_KINDS[o.kind].name} ${SOLID_KINDS[o.kind].zh}</div>${dims}
+        <table><tr><td>Volume V</td><td>${m.Vf}</td><td>${fmtNum(Math.round(m.V * 1000) / 1000)}</td></tr>
+        <tr><td>Surface S</td><td>${m.Sf}</td><td>${fmtNum(Math.round(m.S * 1000) / 1000)}</td></tr>
+        ${g.P.smooth ? '' : `<tr><td>V − E + F</td><td>${c.V} − ${c.E} + ${c.F}</td><td>${c.V - c.E + c.F}</td></tr>`}</table>`;
+    } else if (mode === 'kind') {
+      html = `<div class="ph">Change solid</div><div class="grid">${Object.entries(SOLID_KINDS).map(([k, v]) => `<button data-kind="${k}" class="${k === o.kind ? 'on' : ''}">${v.name}<small>${v.zh}</small></button>`).join('')}</div>`;
+    }
+    const p = this.panel(html);
+    p.dataset.mode = mode;
+    p.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.dataset.k) { o.section[t.dataset.k] = +t.value; this.dirty(); this.refreshPanels(o); }
+      if (t.dataset.dim) { o.dims[t.dataset.dim] = +t.value; t.nextElementSibling.textContent = t.value; this.dirty(); }
+    });
+    p.addEventListener('change', () => this.changed());
+    p.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.preset) {
+        this.checkpoint();
+        const k = b.dataset.preset;
+        if (k === 'h') Object.assign(o.section, { el: Math.PI / 2, az: 0, d: 0.5 });
+        else if (k === 'v') Object.assign(o.section, { el: 0, az: 0, d: 0.5 });
+        else Object.assign(o.section, findSectionPreset(g.P, +k));
+        this.refreshPanels(o);
+        this.changed();
+      }
+      if (b.dataset.kind) {
+        this.checkpoint();
+        o.kind = b.dataset.kind;
+        o.dims = defaultDims(o.kind);
+        o.unfold = { t: 0, target: 0 };
+        this.setActive(o.id, true);
+        this.changed();
+      }
+    });
+  }
+
+  buildGraphBar(o) {
+    const bar = this.bar(`
+      <button data-a="move" class="grip" title="Drag to move">✥</button>
+      <button data-a="add" title="Type an equation">＋ Equation</button>
+      <button data-a="keys" title="Roots, extrema, intercepts, intersections">⌖ Points</button>
+      <button data-a="grid" title="Grid">#</button>
+      <button data-a="fit" title="Reset view">⤢</button>
+      <button data-a="zin" title="Zoom in">＋</button>
+      <button data-a="zout" title="Zoom out">−</button>
+      <button data-a="del" title="Delete graph">🗑</button>`, (e) => {
+      const b = e.target.closest('[data-a]');
+      if (!b) return;
+      const a = b.dataset.a;
+      switch (a) {
+        case 'add': {
+          const inp = this.overlay.querySelector('.objpanel input.neweq');
+          if (inp) inp.focus();
+          return;
+        }
+        case 'keys': o.keyPoints = !o.keyPoints; break;
+        case 'grid': o.grid = !o.grid; break;
+        case 'fit': o.view = { cx: 0, cy: 0, ppu: 0 }; break;
+        case 'zin': o.view.ppu = ppuOf(o, o.w) * 1.4; break;
+        case 'zout': o.view.ppu = ppuOf(o, o.w) / 1.4; break;
+        case 'del':
+          this.checkpoint();
+          this.page.objects = this.objects.filter((x) => x !== o && !(x.type === 'tag' && x.graphId === o.id));
+          this.setActive(null);
+          this.changed();
+          return;
+      }
+      bar.querySelector('[data-a="keys"]').classList.toggle('on', o.keyPoints);
+      bar.querySelector('[data-a="grid"]').classList.toggle('on', o.grid);
+      this.changed();
+    });
+    bar.querySelector('[data-a="keys"]').classList.toggle('on', o.keyPoints);
+    bar.querySelector('[data-a="grid"]').classList.toggle('on', o.grid);
+    this.addMoveGrip(bar, o);
+    this.refreshGraphPanel(o);
+  }
+  refreshGraphPanel(o, light) {
+    const existing = this.overlay.querySelector('.objpanel');
+    if (light && existing) {
+      existing.querySelectorAll('input[data-p]').forEach((inp) => {
+        const p = o.params[inp.dataset.p];
+        if (p) { inp.value = p.v; inp.parentElement.querySelector('b').textContent = fmtNum(Math.round(p.v * 100) / 100); }
+      });
+      return;
+    }
+    const curves = o.curves.map((c) => {
+      const eq = getEq(c.src);
+      return `<div class="curve"><button data-vis="${c.id}" class="dot ${c.visible ? 'on' : ''}" style="--c:${c.color}" title="Show/hide"></button>
+        <span class="eq" data-edit="${c.id}" title="Click to edit">${eq.ok ? eq.html : escapeHtml(c.src)}</span>
+        <button data-rm="${c.id}" class="x" title="Remove">✕</button></div>`;
+    }).join('');
+    const params = Object.entries(o.params).map(([k, p]) => `
+      <label class="param"><i>${k}</i><input type="range" data-p="${k}" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.v}">
+      <b>${fmtNum(Math.round(p.v * 100) / 100)}</b><button data-play="${k}" class="${p.play ? 'on' : ''}" title="Animate">${p.play ? '❚❚' : '▶'}</button></label>`).join('');
+    const p = this.panel(`${curves}${params ? `<div class="params">${params}</div>` : ''}
+      <form class="addeq"><input class="neweq" placeholder="Type: y = 2sin(x) + 1,  x² + y² = 9,  f(x) = …" spellcheck="false"><button>Plot</button></form>`);
+    p.dataset.mode = 'graph';
+    p.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.dataset.p) { o.params[t.dataset.p].v = +t.value; t.parentElement.querySelector('b').textContent = fmtNum(Math.round(+t.value * 100) / 100); this.dirty(); }
+    });
+    p.addEventListener('change', () => this.changed());
+    p.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = p.querySelector('.neweq');
+      const v = inp.value.trim();
+      if (!v) return;
+      const eq = getEq(v);
+      if (!eq.ok) { inp.classList.add('bad'); this.toast('Could not read that equation: ' + escapeHtml(eq.error)); return; }
+      this.checkpoint();
+      addCurve(o, v);
+      this.refreshGraphPanel(o);
+      this.changed();
+      setTimeout(() => this.overlay.querySelector('.objpanel input.neweq')?.focus(), 0);
+    });
+    p.addEventListener('keydown', (e) => e.stopPropagation());
+    p.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-vis],[data-rm],[data-play],[data-edit]');
+      if (!b) return;
+      if (b.dataset.vis) { const c = o.curves.find((c) => c.id === b.dataset.vis); c.visible = !c.visible; }
+      if (b.dataset.rm) {
+        this.checkpoint();
+        o.curves = o.curves.filter((c) => c.id !== b.dataset.rm);
+        this.page.objects = this.objects.filter((x) => !(x.type === 'tag' && x.curveId === b.dataset.rm));
+        syncParams(o);
+      }
+      if (b.dataset.play) {
+        const pr = o.params[b.dataset.play];
+        pr.play = !pr.play;
+        if (pr.play) this.anim.add(o.id);
+      }
+      if (b.dataset.edit) {
+        const c = o.curves.find((c) => c.id === b.dataset.edit);
+        const tag = this.objects.find((t) => t.type === 'tag' && t.curveId === c.id);
+        return this.editCurve(o, c, tag, b);
+      }
+      this.refreshGraphPanel(o);
+      this.changed();
+    });
+  }
+  editCurve(g, c, tag, anchor) {
+    const inp = document.createElement('input');
+    inp.className = 'eqedit';
+    inp.value = c.src;
+    anchor.replaceWith(inp);
+    inp.focus();
+    inp.select();
+    const done = (save) => {
+      if (save) {
+        const eq = getEq(inp.value);
+        if (eq.ok) {
+          this.checkpoint();
+          c.src = eq.text;
+          syncParams(g);
+          if (tag) Object.assign(tag, { src: eq.text, label: eq.label });
+        } else this.toast('Could not read that equation');
+      }
+      this.refreshGraphPanel(g);
+      this.changed();
+    };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { inp.onblur = null; done(true); } if (e.key === 'Escape') { inp.onblur = null; done(false); } });
+    inp.onblur = () => done(true);
+  }
+  editTag(t) {
+    // popover: recognized text, alternatives, edit
+    this.overlay.querySelectorAll('.tagpop').forEach((n) => n.remove());
+    const [X, Y] = this.toScreen(t.x, t.y);
+    const pop = document.createElement('div');
+    pop.className = 'tagpop';
+    const alts = (t.alts || []).filter((a) => getEq(a).ok && a !== t.src).slice(0, 4);
+    pop.innerHTML = `<div class="ph">Recognized as</div>
+      <form><input value="${escapeHtml(t.src)}" spellcheck="false"><button>Apply</button></form>
+      ${alts.length ? `<div class="alts">Did you mean: ${alts.map((a) => `<button data-alt="${escapeHtml(a)}">${getEq(a).html}</button>`).join('')}</div>` : ''}
+      <div class="row"><button data-x="teach">✍ Teach my handwriting</button><button data-x="rm">Remove curve</button><button data-x="close">Close</button></div>`;
+    pop.style.transform = `translate(${clamp(X, 8, this.W - 340)}px, ${clamp(Y + 18, 46, this.H - 200)}px)`;
+    pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+    pop.addEventListener('keydown', (e) => e.stopPropagation());
+    this.overlay.appendChild(pop);
+    const apply = (src) => {
+      const eq = getEq(src);
+      if (!eq.ok) { this.toast('Could not read that equation'); return; }
+      this.checkpoint();
+      const g = this.find(t.graphId);
+      const c = g && g.curves.find((c) => c.id === t.curveId);
+      if (c) { c.src = eq.text; syncParams(g); }
+      Object.assign(t, { src: eq.text, label: eq.label });
+      pop.remove();
+      if (g) this.setActive(g.id, true);
+      this.changed();
+    };
+    pop.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); apply(pop.querySelector('input').value); });
+    pop.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.alt) apply(b.dataset.alt);
+      if (b.dataset.x === 'close') pop.remove();
+      if (b.dataset.x === 'teach') { pop.remove(); this.app.openTeach(); }
+      if (b.dataset.x === 'rm') {
+        this.checkpoint();
+        const g = this.find(t.graphId);
+        if (g) { g.curves = g.curves.filter((c) => c.id !== t.curveId); syncParams(g); }
+        this.page.objects = this.objects.filter((x) => x !== t);
+        pop.remove();
+        if (g) this.setActive(g.id, true);
+        this.changed();
+      }
+    });
+    setTimeout(() => pop.querySelector('input').focus(), 0);
+  }
+
+  // ---------- radial menu ----------
+  setupOrb() {
+    const orb = this.orb;
+    let drag = null;
+    orb.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      orb.setPointerCapture(e.pointerId);
+      drag = { x: e.clientX, y: e.clientY, l: orb.offsetLeft, t: orb.offsetTop, moved: false };
+    });
+    orb.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(dx, dy) > 4) drag.moved = true;
+      if (drag.moved) {
+        orb.style.left = clamp(drag.l + dx, 4, this.W - 60) + 'px';
+        orb.style.top = clamp(drag.t + dy, 44, this.H - 60) + 'px';
+        orb.style.bottom = 'auto';
+        this.closeRadial();
+      }
+    });
+    orb.addEventListener('pointerup', () => {
+      if (drag && !drag.moved) this.toggleRadial();
+      drag = null;
+    });
+  }
+  toggleRadial(sub) {
+    const r = this.radial;
+    if (!r.classList.contains('hidden') && !sub) return this.closeRadial();
+    const items = sub === 'solids'
+      ? Object.entries(SOLID_KINDS).map(([k, v]) => ({ id: 'solid:' + k, label: v.name, zh: v.zh }))
+      : sub === 'bg'
+        ? [{ id: 'bg:slate', label: 'Slate' }, { id: 'bg:green', label: 'Chalk' }, { id: 'bg:black', label: 'Black' }, { id: 'bg:white', label: 'White' }, { id: 'pat:none', label: 'Plain' }, { id: 'pat:grid', label: 'Grid' }, { id: 'pat:lines', label: 'Lines' }]
+        : [
+          { id: 'graph', label: 'Graph', zh: '函数' }, { id: 'solids', label: 'Solids', zh: '立体' }, { id: 'text', label: 'Text', zh: '文字' },
+          { id: 'bg', label: 'Board', zh: '背景' }, { id: 'png', label: 'Export', zh: '导出' }, { id: 'teach', label: 'Teach', zh: '笔迹' },
+          { id: 'fit', label: 'Fit all', zh: '全览' }, { id: 'help', label: 'Help', zh: '帮助' },
+        ];
+    const ob = this.orb.getBoundingClientRect(), eb = this.el.getBoundingClientRect();
+    const cx = ob.left - eb.left + ob.width / 2, cy = ob.top - eb.top + ob.height / 2;
+    const R = sub === 'solids' ? 150 : 112;
+    r.innerHTML = '';
+    // arc direction: open toward the board centre
+    const toward = Math.atan2(this.H / 2 - cy, this.W / 2 - cx);
+    const span = Math.min(Math.PI * 2, items.length * (sub === 'solids' ? 0.42 : 0.62));
+    items.forEach((it, i) => {
+      const a = toward - span / 2 + (span * (i + 0.5)) / items.length;
+      const b = document.createElement('button');
+      b.className = 'ritem';
+      b.innerHTML = `${escapeHtml(it.label)}${it.zh ? `<small>${it.zh}</small>` : ''}`;
+      b.style.left = cx + Math.cos(a) * R + 'px';
+      b.style.top = cy + Math.sin(a) * R + 'px';
+      b.style.transitionDelay = i * 18 + 'ms';
+      b.onclick = (e) => { e.stopPropagation(); this.radialAction(it.id); };
+      r.appendChild(b);
+    });
+    r.classList.remove('hidden');
+    requestAnimationFrame(() => r.classList.add('open'));
+  }
+  closeRadial() { this.radial.classList.add('hidden'); this.radial.classList.remove('open'); }
+  radialAction(id) {
+    if (id === 'solids' || id === 'bg') return this.toggleRadial(id);
+    this.closeRadial();
+    if (id.startsWith('solid:')) return this.insertSolid(id.slice(6));
+    if (id.startsWith('bg:')) { this.page.bg = id.slice(3); this.changed(); return; }
+    if (id.startsWith('pat:')) { this.page.pattern = id.slice(4); this.changed(); return; }
+    switch (id) {
+      case 'graph': this.insertGraph(); break;
+      case 'text': this.setTool('text'); this.toast('Click anywhere to type'); break;
+      case 'png': this.exportPNG(); break;
+      case 'teach': this.app.openTeach(); break;
+      case 'fit': this.fitAll(); break;
+      case 'help': this.app.openHelp(); break;
+    }
+  }
+  fitAll() {
+    if (!this.objects.length) { this.view = { s: 1, tx: 0, ty: 0 }; this.dirty(); return; }
+    const b = unionBox(this.objects.map((o) => this.objBox(o)));
+    const s = clamp(Math.min((this.W - 120) / (b.w || 1), (this.H - 160) / (b.h || 1)), 0.15, 3);
+    this.view = { s, tx: this.W / 2 - b.cx * s, ty: this.H / 2 - b.cy * s };
+    this.changed();
+  }
+  exportPNG() {
+    const objs = this.objects;
+    if (!objs.length) { this.toast('Page is empty'); return; }
+    const b = unionBox(objs.map((o) => this.objBox(o)));
+    const pad = 40, scale = 2;
+    const W = Math.min(8000, (b.w + pad * 2) * scale), H = Math.min(8000, (b.h + pad * 2) * scale);
+    const saved = { view: this.view, W: this.W, H: this.H, ctx: this.ctx, dpr: this.dpr, canvas: this.canvas };
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    this.ctx = cv.getContext('2d');
+    this.dpr = 1;
+    this.W = W; this.H = H;
+    this.view = { s: scale, tx: (pad - b.minX) * scale, ty: (pad - b.minY) * scale };
+    const sel = this.sel; this.sel = new Set();
+    const ov = this.positionOverlays; this.positionOverlays = () => {};
+    this.render(performance.now());
+    this.positionOverlays = ov;
+    this.sel = sel;
+    Object.assign(this, saved);
+    cv.toBlob((blob) => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `inklab-${this.name.replace(/\W+/g, '')}-p${this.doc.page + 1}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+    this.dirty();
+  }
+}
+
+function densifyPts(pts, step) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.ceil(d / Math.max(step, 0.5));
+    for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+  }
+  return out;
+}
+export { CURVE_COLORS };

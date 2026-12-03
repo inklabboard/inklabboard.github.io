@@ -1,0 +1,14 @@
+{
+  "name": "InkLab Smart Board",
+  "short_name": "InkLab",
+  "description": "Handwritten equations become live graphs; sketched solids become 3D models you can rotate, slice and unfold.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#12171b",
+  "theme_color": "#161c21",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

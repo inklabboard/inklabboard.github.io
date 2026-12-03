@@ -1,0 +1,42 @@
+# InkLab Smart Board · 智慧黑板
+
+An interactive classroom smart board that runs entirely in the browser: no install, no account, no server, no paid APIs. Everything (including handwriting recognition) happens on the device, and boards are saved in the browser.
+
+## What it does
+
+| | |
+|---|---|
+| ✍ **Handwriting → graph** | Write `y = x² − 3` or `y = A sin x + B` with the Smart pen. Pause briefly and the equation is recognized and plotted on a graph next to your writing. Several lines share one graph. |
+| 🎚 **Parameters** | Letters like `A`, `B`, `k` become sliders. ▶ animates them so students can see how a parameter changes the curve. |
+| 📈 **Graphing** | Explicit `y = f(x)`, vertical `x = c`, implicit relations (`x² + y² = 9`), `f(x) = …` notation, trig, logs, roots, abs. Pan, zoom, hover to trace, show roots, extrema, intercepts and intersections. |
+| 🧊 **Sketch → 3D solid** | Sketch a cube, cuboid, triangular prism, square pyramid, tetrahedron, cylinder, cone or sphere and it becomes a 3D model drawn textbook-style (dashed hidden edges). Drag to rotate, flick to spin. |
+| ◩ **Cross-sections** | A cutting plane shows the section in blue, plus its true shape beside the solid, named and measured (e.g. *Regular hexagon 正六边形*). Presets for triangle, quadrilateral, pentagon and hexagon. Drag the green dot to slide the plane. |
+| ✂ **Split & ⧉ Net** | Split the solid along the plane, or animate it unfolding into its net (prisms, pyramids, cylinder, cone, frustum…). |
+| ⓘ **Measurements** | Volume, surface area, V − E + F, adjustable dimensions. |
+| ▢ **Shape cleanup** | Rough circles, rectangles, triangles and lines snap to clean shapes. |
+| 🖥 **Two boards** | Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
+| 📄 **Classroom basics** | Pages, pen and highlighter, eraser (partial), lasso select / move / scale / duplicate, text, undo/redo, backgrounds (slate, chalk green, black, white, grid, lines), PNG export, save/open `.json`, radial menu, keyboard shortcuts, full screen, works offline (PWA). |
+| ✍ **Teach my handwriting** | Write a few samples of your own symbols and recognition adapts to your handwriting. |
+
+## Run locally
+
+It's a static site with no build step. Serve the folder with any static server:
+
+```
+python -m http.server 8000
+```
+
+Then open http://localhost:8000. Opening `index.html` directly as a file won't work, because browsers block ES modules on `file://`.
+
+## Publish on GitHub Pages
+
+Push this folder to a repository, then go to **Settings → Pages → Deploy from a branch → `main` / root**. All paths are relative, so it also works under `username.github.io/repo-name/`.
+
+## How it works
+
+- `js/recognizer.js`: $P point-cloud glyph recognizer plus layout analysis (lines, symbol grouping, superscripts, fractions) and beam-search decoding with a small math language model.
+- `js/mathparse.js`: equation parser (implicit multiplication, `Asinx`, `sin2x`), compiler and pretty printer.
+- `js/shapes.js`: 2D shape snapping and 3D sketch classification.
+- `js/solid.js`: convex polyhedra, hidden-line rendering, plane sections, clipping and unfolding.
+- `js/graph.js`: graph panel, adaptive plotting, marching squares, key points.
+- `js/board.js` and `js/app.js`: the board, tools, pages, history, UI and persistence.
