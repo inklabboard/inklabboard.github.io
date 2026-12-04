@@ -10,6 +10,7 @@
 
 import { parseExpr, compile, fmtNum } from './mathparse.js';
 import { uid } from './util.js';
+import { findElectro, ELECTRO_KINDS } from './electro.js';
 
 const TAU = Math.PI * 2;
 const C = { re: '#5fb6ff', im: '#ff7ac6', prob: '#ffd23f', pot: '#8fa1ae', level: '#3ddc97', text: '#e9eef2', muted: '#94a2ad' };
@@ -21,6 +22,9 @@ const norm = (s) => s.replace(/\bpsi\b/gi, 'ψ').replace(/\bPsi\b/g, 'Ψ').repla
 const ORB = /\b([1-7])\s*([spdf])\b(?:\s*[-_]?\s*orbitals?)?|\b([spdf])[-\s]orbitals?\b/i;
 
 export function findQuantum(raw) {
+  // electrostatics (charges, fields, Gauss, capacitors) uses the same panels: see electro.js
+  const el = findElectro(raw);
+  if (el) return el;
   const line = norm(raw);
   const low = line.toLowerCase();
   const num = (re, d) => { const m = line.match(re); return m ? parseFloat(m[1]) : d; };
@@ -1006,7 +1010,7 @@ const wavefnKind = {
 const KINDS = {
   box: stationary(false), osc: stationary(true), packet: packetKind, tunnel: packetKind,
   slit: slitKind, qubit: qubitKind, entangle: entKind, orbital: orbitalKind, levels: levelsKind,
-  uncert: uncertKind, wavefn: wavefnKind,
+  uncert: uncertKind, wavefn: wavefnKind, ...ELECTRO_KINDS,
 };
 for (const k of Object.values(KINDS)) if (!k.press) k.press = () => false;
 export { panel, label, chips };

@@ -62,7 +62,7 @@ A map of the official syllabus against what InkLab does today. Nothing has been 
 | 8 | Thermodynamics | Missing | Suggested: a PV-diagram piston with isothermal, adiabatic, isobaric and isochoric processes, shaded work and Q/ΔU/W bookkeeping. |
 | 9 | Kinetic theory of gases | Missing | Suggested: a particle box whose pressure and temperature come from collisions, a Maxwell speed histogram and v_rms. |
 | 10 | Oscillations and waves | Partly | Animated `y = A sin x + B` and the *quantum* harmonic oscillator. *Missing:* classical SHM (spring, pendulum), travelling and standing waves, organ pipes, beats. |
-| 11 | Electrostatics | Missing | Suggested: drop ± charges for field lines, equipotentials and a dipole; Gauss surfaces; a capacitor with dielectric and stored energy. |
+| 11 | Electrostatics | **Covered** | `electro.js`: draggable point charges with field lines, a potential map, equipotentials, Coulomb forces and an E/V probe; a dipole swinging in a uniform field (τ, U); Gauss's law for a point charge, shell, sphere, line and sheet; a parallel-plate capacitor with dielectric and battery on or off. *Still missing:* capacitors in series and parallel, conductors and polarisation. |
 | 12 | Current electricity | Partly | `circuit.js` solves Kirchhoff for drawn batteries, bulbs and wires. *Missing:* resistor values, emf and internal resistance, ammeter/voltmeter readings, Wheatstone/metre bridge. |
 | 13 | Magnetic effects of current and magnetism | Missing | Suggested: B field of a wire, loop and solenoid, and a charge in B (circle/helix) with the Lorentz force. |
 | 14 | EMI and alternating currents | Missing | Suggested: a magnet through a coil with flux, EMF and Lenz direction; an LCR phasor diagram with resonance. |
@@ -73,7 +73,7 @@ A map of the official syllabus against what InkLab does today. Nothing has been 
 | 19 | Electronic devices | Missing | Suggested: drawn logic gates with truth tables, and a diode I-V curve with a rectifier output. |
 | 20 | Experimental skills | Missing | Suggested: virtual vernier and screw gauge readings; metre bridge and resonance tube reusing units 10 and 12. |
 
-**Physics: 0 covered + 9 partly + 11 missing = 20.**
+**Physics: 1 covered + 9 partly + 10 missing = 20.**
 
 ## Chemistry (20 units)
 
@@ -107,9 +107,9 @@ A map of the official syllabus against what InkLab does today. Nothing has been 
 | Subject | Covered | Partly | Missing | Units |
 |---|---|---|---|---|
 | Mathematics | 0 | 5 | 9 | 14 |
-| Physics | 0 | 9 | 11 | 20 |
+| Physics | 1 | 9 | 10 | 20 |
 | Chemistry | 1 | 12 | 7 | 20 |
-| **All** | **1** | **26** | **27** | **54** |
+| **All** | **2** | **26** | **26** | **54** |
 
 Most "partly" rows reach the unit's *pictures* but not the *JEE problem* (numbers, formulas, edge cases). That is why so little is fully covered even though several demos are deep.
 
@@ -119,7 +119,7 @@ Ranked by how often the topic shows up in JEE Main papers and how well it suits 
 
 | Rank | Gap (units) | ~Qs/paper | Why it fits the board |
 |---|---|---|---|
-| 1 | **Electrostatics sandbox**: charges, field lines, equipotentials, dipole, capacitors (Phys 11) | 3–4 | The heaviest physics unit and an invisible concept, so dragging charges and seeing fields is what a board does best. |
+| 1 | ✅ *Built 2026-12-04* **Electrostatics sandbox**: charges, field lines, equipotentials, dipole, capacitors (Phys 11) | 3–4 | The heaviest physics unit and an invisible concept, so dragging charges and seeing fields is what a board does best. |
 | 2 | **Calculus on the graph**: area under/between curves, definite integrals, tangent/derivative, maxima (Math 7, 8) | 5–7 | The largest math block, and it extends `graph.js` directly (shading and key points already exist). |
 | 3 | **Conics toolkit**: focus, directrix, eccentricity slider, tangents/normals, chords (Math 10) | 4–5 | Conics already plot. Adding their geometry turns plots into JEE-style problems. |
 | 4 | **Vectors and 3D lines**: dot/cross products, direction cosines, skew-line shortest distance (Math 11, 12) | 3–4 | Reuses the `solid.js` 3D renderer, and spatial intuition is exactly what students lack here. |
