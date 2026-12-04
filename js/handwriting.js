@@ -7,7 +7,7 @@ import { netNow, rasterize, classify, topK } from './nets.js';
 import { bbox } from './util.js';
 import { WORDS, SKETCH_WORDS } from './lexicon.js';
 
-const LEX = new Set([...WORDS, ...SKETCH_WORDS]);
+export const LEX = new Set([...WORDS, ...SKETCH_WORDS]);
 
 function edit1(a, b) {
   // true if a and b differ by at most one edit

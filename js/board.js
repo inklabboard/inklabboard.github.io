@@ -9,7 +9,8 @@ import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { recognizeCircuit } from './circuit.js';
 import { recognizeNumberLine } from './numberline.js';
 import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
-import { readWords } from './handwriting.js';
+import { readWords, LEX } from './handwriting.js';
+import * as htr from './htr.js';
 import { MathKeys } from './mathkeys.js';
 import { drawQuantum, quantumPress, quantumDrag, quantumRelease } from './quantum.js';
 import { drawChem, chemPress, chemDrag, chemRelease, chemNote, prettyChemLine, chemCoefAt } from './chem.js';
@@ -858,6 +859,7 @@ export class Board {
           if (s.pts.length === 1) s.pts.push([s.pts[0][0] + 0.01, s.pts[0][1]]);
           if (!s.hl) s.pts = destair(s.pts);
           this.lastInk = performance.now();
+          htr.warm(); // load the word reader on the first stroke, not at start-up
           this.checkpoint();
           const smart = s.smart;
           delete s.smart;
@@ -1155,6 +1157,40 @@ export class Board {
     clearTimeout(this.smartTimer);
     this.smartTimer = setTimeout(() => this.processSmart(), this.app.settings.delay);
   }
+  // whole-word reading by the stroke network (async; cached per set of strokes)
+  htrGet(line) {
+    if (!htr.ready()) { htr.warm(); return undefined; }
+    const order = new Map(this.objects.map((o, i) => [o, i]));
+    const S = line.filter((s) => !s.hl && s.pts && s.pts.length).sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+    if (!S.length) return undefined;
+    const key = S.map((s) => s.id + ':' + s.pts.length).join(',');
+    const c = this.htrCache || (this.htrCache = new Map());
+    if (c.has(key)) return c.get(key);
+    if (c.size > 300) c.delete(c.keys().next().value);
+    c.set(key, 'wait');
+    htr.read(S.map((s) => s.pts), LEX)
+      .then((r) => { c.set(key, r || null); })
+      .catch(() => c.set(key, null))
+      .finally(() => { clearTimeout(this.htrTimer); this.htrTimer = setTimeout(() => this.processSmart(), 30); });
+    return 'wait';
+  }
+  // one line → { text, conf, lex }: the stroke network when it reads a real word, else the letter-by-letter reader
+  readLine(line) {
+    const old = readWords(line, this.view.s);
+    const h = this.htrGet(line);
+    if (!h || h === 'wait') return old;
+    const hw = { text: h.text, conf: h.conf, lex: h.lex, htr: true };
+    if (old && old.lex && h.lex && old.text.toLowerCase() !== h.text.toLowerCase()) {
+      // two real words: the one the ink makes more likely, letter for letter ("light" over "lit")
+      const so = Math.max(htr.ctcScore(h.r, old.text), htr.ctcScore(h.r, old.text.toLowerCase()));
+      return so / old.text.length > h.sc / h.text.length - 0.5 ? old : hw;
+    }
+    if (h.lex && h.conf > 0.3) return hw;
+    if (old && old.lex) return old;
+    if (h.conf > 0.85 && /^[A-Za-z ]+$/.test(h.text) && h.text.length >= 3) return hw;
+    return old;
+  }
+
   processSmart() {
     if (this.mode === 'draw') return this.scheduleSmart();
     const now = performance.now();
@@ -1361,12 +1397,14 @@ export class Board {
             continue;
           }
         }
+        // the whole-word reader runs off the main path: give it a moment to finish these lines
+        if (!manual && htr.ready() && splitLines(cl.map((s) => s.pts)).map((idx) => this.htrGet(idx.map((i) => cl[i]))).includes('wait')) continue;
         // words: one line of letters that reads as real words
         const readAll = (set) => {
           let words = null;
           for (const lineIdx of splitLines(set.map((s) => s.pts))) {
             const line = lineIdx.map((i) => set[i]);
-            const w = readWords(line, this.view.s);
+            const w = this.readLine(line);
             if (!w) return null;
             (words = words || []).push({ line, w });
           }
@@ -1417,7 +1455,7 @@ export class Board {
           const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
           if (lines.length >= 2) {
             const okLines = [];
-            for (const line of lines) { const w = readWords(line, this.view.s); if (w && good([{ line, w }], true)) okLines.push({ line, w }); }
+            for (const line of lines) { const w = this.readLine(line); if (w && good([{ line, w }], true)) okLines.push({ line, w }); }
             if (okLines.length) {
               words = okLines; isWords = true;
               const used = new Set(okLines.flatMap(({ line }) => line));

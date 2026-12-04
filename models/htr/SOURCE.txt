@@ -1,0 +1,2 @@
+xournalpp-htr-online-htr (MIT) — https://huggingface.co/PellelNitram/xournalpp-htr-online-htr
+Stroke-based BiLSTM+CTC handwriting recogniser. Trained on IAM-OnDB, which has its own terms of use.
