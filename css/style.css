@@ -328,3 +328,21 @@ body[data-layout="notes"] .board[data-role="playground"] { flex: 1.55 1 0; }
   min-width: 28px; height: 26px; border-radius: 999px; padding: 0 8px; font: inherit;
 }
 .livebar button:hover { background: #eef1f4; }
+
+/* math keyboard */
+.mk-toggle { margin-left: 4px; pointer-events: auto; border: 0; border-radius: 8px; padding: 3px 10px; font-size: 13px; background: rgba(10, 14, 18, 0.7); color: #d9e0e5; backdrop-filter: blur(6px); }
+.mk-toggle.on { background: #2f6fb5; color: #fff; }
+.mathkeys {
+  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); z-index: 6; width: min(560px, calc(100% - 20px));
+  background: var(--panel-solid); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5); padding: 6px 8px 8px; user-select: none; touch-action: manipulation;
+}
+.mathkeys.hidden { display: none; }
+.mk-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.mk-tabs button { border: 0; background: transparent; color: var(--muted); padding: 3px 12px; border-radius: 7px; font-size: 14px; }
+.mk-tabs button.on { background: #26323b; color: var(--text); }
+.mk-tabs [data-close] { margin-left: auto; }
+.mk-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+.mk { height: 38px; border: 1px solid rgba(255, 255, 255, 0.08); background: #222d35; border-radius: 8px; font-size: 17px; color: #eef3f6; font-family: "Cambria Math", "Segoe UI Symbol", "Segoe UI", serif; padding: 0 2px; white-space: nowrap; overflow: hidden; }
+.mk:hover { background: #2c3a44; }
+.mk:active { background: #2f6fb5; }
+.mk.fn { background: #1a2329; color: #9fd0ff; }

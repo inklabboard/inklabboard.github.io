@@ -19,6 +19,11 @@ const STOP = new Set(('i a an the this that these those it he she they we you my
   'definition definitions key points chapter unit section page part step steps topic topics hello hi ok okay yes no and or but so then also ' +
   'what who when where why how mr mrs ms dr chapter project group groups due read write draw graph solve find show explain compare').split(/\s+/));
 const COMMON = new Set(WORDS);
+// classroom words that name no particular thing
+const GENERIC = new Set(('experiment theory process method result system problem solution concept reason example question information '
+  + 'structure function property properties material object amount number value factor effect cause change type kind form level stage '
+  + 'model idea topic subject lesson study research data evidence pattern rule law fact detail part piece section unit chapter term '
+  + 'particle particles barrier barriers equation formula answer total').split(' '));
 const KIND = {
   person: { icon: '👤', label: 'Person', color: '#4aa3ff' },
   place: { icon: '📍', label: 'Place', color: '#3ddc97' },
@@ -63,7 +68,8 @@ export function extractCandidates(lines) {
     // ("the mitochondria is the powerhouse of the cell" → mitochondria)
     {
       const lw = line.toLowerCase().replace(/[^\p{L}\p{M}'’\- ]/gu, ' ').split(/\s+/).filter(Boolean);
-      const rare = (w) => w.length >= 5 && !STOP.has(w) && !COMMON.has(w) && !COMMON.has(w.replace(/(es|s)$/, '')) && !/['’]/.test(w);
+      const rare = (w) => w.length >= 5 && !STOP.has(w) && !COMMON.has(w) && !COMMON.has(w.replace(/(es|s)$/, '')) && !/['’]/.test(w)
+        && !GENERIC.has(w.replace(/s$/, '')) && !/(ness|ful|less|able|ible|ably|ibly|ingly|edly)$/.test(w);
       let n = 0;
       for (let k = 0; k < lw.length && n < 3; k++) {
         if (!rare(lw[k])) continue;
@@ -205,9 +211,11 @@ export class Topics {
   scan() {
     if (!this.enabled()) { if (this.cards.size) { this.cards.clear(); this.P && this.P.dirty(); } return; }
     // typed text that is still being edited is read once it settles
-    const texts = this.N.objects.filter((o) => o.type === 'text' && o.text).map((o) => o.text)
+    const texts = this.N.objects.filter((o) => o.type === 'text' && o.text && !o.link).map((o) => o.text)
       .concat(this.N.objects.filter((o) => o.type === 'stroke' && o.hw && o.hw.text).map((o) => o.hw.text)); // handwritten words too
-    const cands = extractCandidates(texts);
+    // lines that already became a graph, solid or simulation only give named topics, not key terms
+    const linked = this.N.objects.filter((o) => o.type === 'text' && o.text && o.link).map((o) => o.text);
+    const cands = extractCandidates(texts).concat(extractCandidates(linked).filter((c) => c.mode !== 'term'));
     const wanted = [];
     for (const c of cands) {
       const ck = c.mode + ':' + c.q.toLowerCase();
@@ -231,7 +239,7 @@ export class Topics {
     for (const k of [...this.dismissed]) if (!wanted.includes(k)) this.dismissed.delete(k);
     for (const k of wanted) if (!this.cards.has(k) && !this.dismissed.has(k)) { this.cards.set(k, this.makeCard(this.cache.d[k])); changed = true; }
     this.order = wanted.filter((k) => this.cards.has(k));
-    if (changed) this.P.dirty();
+    if (changed) { this.P.dirty(); this.layout(); if (this.app.follow && this.P.objects.some((o) => o.type !== 'stroke')) this.app.follow.arrange(); }
   }
   makeCard(d) {
     const c = { d, born: performance.now(), off: [0, 0], open: false, img: null, sketch: null, ready: 0 };

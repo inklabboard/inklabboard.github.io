@@ -16,7 +16,7 @@ const NAMES = [...Object.keys(FUNCS), 'pi'].sort((a, b) => b.length - a.length);
 function tokenize(src) {
   const s = src.replace(/\s+/g, '')
     .replace(/[×·∙*]/g, '*').replace(/[÷]/g, '/').replace(/[−–—]/g, '-')
-    .replace(/²/g, '^2').replace(/³/g, '^3').replace(/√/g, 'sqrt');
+    .replace(/²/g, '^2').replace(/³/g, '^3').replace(/∛/g, 'cbrt').replace(/√/g, 'sqrt').replace(/½/g, '(1/2)');
   const toks = [];
   let i = 0;
   while (i < s.length) {

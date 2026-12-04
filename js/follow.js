@@ -6,6 +6,8 @@
 import { getEq, addCurve, syncParams, newGraph } from './graph.js';
 import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid } from './util.js';
+import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
+import { linearInfo } from './algebra.js';
 
 // longer / more specific phrases first
 const SOLID_WORDS = [
@@ -101,6 +103,24 @@ export class Follower {
   }
   get P() { return this.app.playground; }
 
+  // while a number in a line is being dragged: update what the line drew, in place
+  liveText(o) {
+    const P = this.P, L = o.link;
+    if (!P || !L || o.text.includes('\n')) return false;
+    const line = o.text.trim();
+    if (L.curves.length === 1 && !L.solids.length && !(L.points && L.points.length)) {
+      const f = findEquation(line);
+      const G = P.find(L.curves[0].g), c = G && G.curves.find((k) => k.id === L.curves[0].c);
+      if (f && c) { c.src = f.eq.text; syncParams(G); P.dirty(); return true; }
+    }
+    if (L.solids.length === 1 && !L.curves.length) {
+      const ob = P.find(L.solids[0]);
+      if (ob && ob.type === 'balance' && linearInfo(line)) { ob.eq = line; P.dirty(); return true; }
+      if (ob && ob.type === 'quantum') { const q = findQuantum(line); if (q && q.kind === ob.kind) { ob.p = { ...q.p }; ob._sim = null; P.dirty(); return true; } }
+    }
+    return false;
+  }
+
   // text line on the notes board was created / edited / deleted
   onText(o, notes, removed) {
     const P = this.P;
@@ -110,6 +130,7 @@ export class Follower {
     this.unlink(o);
     if (removed || !o.text) { P.changed(); this.arrange(); return; }
     const link = { curves: [], solids: [], color: null };
+    this._step = o.noteOk; // set when the line was checked as a step under an equation
     let made = null;
     for (const raw of o.text.split('\n')) {
       const line = raw.trim();
@@ -117,7 +138,7 @@ export class Follower {
       const r = this.followLine(line, link);
       if (r) made = r;
     }
-    if (link.curves.length || link.solids.length || (link.points && link.points.length)) {
+    if (link.curves.length || link.solids.length || (link.points && link.points.length) || link.stepOf) {
       link.color = link.color || LINK_COLORS[(notes.objects.filter((x) => x.link).length) % LINK_COLORS.length];
       o.link = link;
     } else delete o.link;
@@ -128,6 +149,37 @@ export class Follower {
   followLine(line, link) {
     const P = this.P;
     let made = null;
+    // 0. quantum physics: a live simulation instead of a plain graph
+    const q = findQuantum(line);
+    if (q && q.kind) {
+      const o = newQuantum(q);
+      P.objects.push(o);
+      link.solids.push(o.id);
+      link.color = link.color || '#c08bff';
+      return o;
+    }
+    if (q && q.update) {
+      const o = [...P.objects].reverse().find((x) => x.type === 'quantum');
+      if (o && ('n' in q.update || 'l' in q.update) && ['box', 'osc', 'orbital'].includes(o.kind)) { updateQuantum(o, q.update); return o; }
+    }
+    // an equation with one unknown ("2x + 3 = 7") → a balance scale
+    const lin = linearInfo(line.replace(/^[^=:]*:\s*/, (m) => (/[a-z]{3,}/i.test(m) ? '' : m)));
+    const graphing = P.objects.some((x) => x.type === 'graph' && x.curves.length);
+    const trivial = lin && lin.P.sides.every((ts) => ts.length === 1); // "x = 3": a line on a graph, if one is up
+    // a step under an equation works the same balance instead of making another:
+    // a right step moves it on, a wrong one leaves it showing the true equation
+    const chain = this._step !== undefined && [...P.objects].reverse().find((x) => x.type === 'balance');
+    if (lin && chain) {
+      if (this._step) { link.stepOf = { id: chain.id, eq: chain.eq }; chain.eq = lin.P.text.slice(lin.P.off).trim(); link.color = '#ffd23f'; }
+      return chain;
+    }
+    if (lin && !(trivial && graphing)) {
+      const o = { type: 'balance', id: uid(), eq: lin.P.text.slice(lin.P.off).trim(), x: 0, y: 0, w: 520, h: 340, _born: performance.now() };
+      P.objects.push(o);
+      link.solids.push(o.id);
+      link.color = link.color || '#ffd23f';
+      return o;
+    }
     // 1. equations → shared graph (a line may hold several: "y=x^2-3 and y=2x")
     const srcs = [];
     for (const part of line.split(/\s+and\s+|[;，；]|,\s+(?=[a-z]\s*(?:\(x\))?\s*=)|和|与|以及/i)) {
@@ -242,6 +294,7 @@ export class Follower {
       const G = P.find(g);
       if (G && G.points) G.points = G.points.filter((x) => x.id !== p);
     }
+    if (L.stepOf) { const B = P.find(L.stepOf.id); if (B) B.eq = L.stepOf.eq; }
     const ids = new Set(L.solids || []);
     P.page.objects = P.objects.filter((x) => !ids.has(x.id) && !(x.type === 'graph' && !x.curves.length && !(x.points && x.points.length) && [...L.curves, ...(L.points || [])].some((k) => k.g === x.id)));
     if (P.active && !P.find(P.active)) P.setActive(null);
@@ -263,23 +316,42 @@ export class Follower {
     if (!P || !P.W) return;
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
+    // newest of each panel kind is shown; older ones wait off to the side
+    const PANEL_TYPES = ['graph', 'balance', 'quantum'];
+    // (two quantum panels may stay up together: lessons compare them — box vs oscillator)
+    const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' ? -2 : -1))
+      .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
+    while (panels.length > 3) panels.splice(panels.findIndex((o) => o.type === 'quantum'), 1);
     P.view = { s: 1, tx: 0, ty: 0 };
     const top = 52, bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
-    const A = { x: pad, y: top, w: P.W - pad * 2, h: P.H - top - bottom };
+    // picture cards keep a column on the right
+    const T = this.app.topics, R = T && T.enabled() && T.cards.size ? (T.reserve || 0) : 0;
+    const A = { x: pad, y: top, w: P.W - pad * 2 - R, h: P.H - top - bottom };
     if (A.w < 50 || A.h < 50) return;
     let gA = null, sA = null;
-    if (graphs.length && solids.length) {
+    if (panels.length && solids.length) {
       if (A.w > A.h * 1.25) { const w = A.w * 0.52; gA = { ...A, w }; sA = { ...A, x: A.x + w + pad, w: A.w - w - pad }; }
       else { const h = A.h * 0.5; gA = { ...A, h }; sA = { ...A, y: A.y + h + pad, h: A.h - h - pad }; }
-    } else if (graphs.length) gA = A;
+    } else if (panels.length) gA = A;
     else if (solids.length) sA = A;
     if (gA) {
-      // newest graph gets the area; older ones (rare) are stacked behind it.
-      // The video shows a moderate, roughly square graph, not one filling the board.
-      const g = graphs[graphs.length - 1];
-      const gw = Math.min(gA.w, 680, gA.h * 1.35), gh = Math.min(gA.h, gw * 0.8);
-      Object.assign(g, { x: gA.x + (gA.w - gw) / 2, y: gA.y + (gA.h - gh) / 2, w: gw, h: gh });
-      graphs.slice(0, -1).forEach((o, i) => Object.assign(o, { x: gA.x + gA.w + 60 + i * (o.w + 40), y: gA.y }));
+      // the newest graph / balance / quantum panel share the area (stacked when it is tall,
+      // side by side when wide); older ones of a kind wait off to the right
+      const k = panels.length;
+      const side = gA.w > gA.h * 1.6 && k > 1;
+      const cells = panels.map((_, i) => (side
+        ? { x: gA.x + (gA.w / k) * i, y: gA.y, w: gA.w / k - (i < k - 1 ? pad : 0), h: gA.h }
+        : { x: gA.x, y: gA.y + (gA.h / k) * i, w: gA.w, h: gA.h / k - (i < k - 1 ? pad : 0) }));
+      panels.forEach((o, i) => {
+        const c = cells[i];
+        let w, h;
+        if (o.type === 'graph') { w = Math.min(c.w, 680, c.h * 1.35); h = Math.min(c.h, w * 0.8); }
+        else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
+        else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
+        Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
+      });
+      let off = 0;
+      for (const o of P.objects) if (PANEL_TYPES.includes(o.type) && !panels.includes(o)) { Object.assign(o, { x: gA.x + gA.w + 60 + off, y: gA.y }); off += (o.w || 400) + 40; }
     }
     if (sA) {
       // the solid being talked about is shown big; earlier ones sit small on a shelf below it

@@ -10,6 +10,9 @@ import { recognizeCircuit } from './circuit.js';
 import { recognizeNumberLine } from './numberline.js';
 import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
 import { readWords } from './handwriting.js';
+import { MathKeys } from './mathkeys.js';
+import { drawQuantum, quantumPress, quantumDrag, quantumRelease } from './quantum.js';
+import { parseLine, numbersIn, hitTerm, dropSlots, applyMove, checkStep, drawBalance } from './algebra.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
@@ -103,6 +106,15 @@ export class Board {
       seg.innerHTML = '<button data-nm="smart" title="Draw / handwrite with mouse or pen (D)">✏ Draw</button><button data-nm="text" title="Type anywhere: click a spot or just start typing (Enter = new line)">⌨ Type</button>';
       seg.addEventListener('click', (e) => { const b = e.target.closest('[data-nm]'); if (b) { this.setTool(b.dataset.nm); if (b.dataset.nm === 'text') { this.toast('Type away — Enter for a new line, click anywhere to write somewhere else'); this.typeAnywhere(''); } } });
       el.querySelector('.board-head').appendChild(seg);
+      // math keyboard
+      const kb = document.createElement('button');
+      kb.className = 'mk-toggle';
+      kb.title = 'Math keyboard: numbers, operators, Greek letters and quantum symbols';
+      kb.textContent = '∑ Keys';
+      el.querySelector('.board-head').appendChild(kb);
+      this._mkBtn = kb;
+      kb.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the line being typed focused
+      kb.addEventListener('click', () => { if (!this.mathKeys) { this.mathKeys = new MathKeys(this); this.mathKeys.btn = kb; } this.mathKeys.toggle(); });
     }
     this.canvas = el.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
@@ -343,6 +355,7 @@ export class Board {
     if (Bd) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); Bd.draw(ctx); ctx.restore(); }
     // live stroke
     if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
+    if (this.inter && this.inter.kind === 'mathgrab') { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.drawMathDrag(); ctx.restore(); }
     // lasso
     if (this.lasso && this.lasso.length > 1) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -387,7 +400,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
+    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum') || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -416,6 +429,8 @@ export class Board {
       case 'solid': return this.drawSolidObj(o);
       case 'text': return this.drawText(o);
       case 'tag': return this.drawTag(o);
+      case 'balance': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawBalance(this.ctx, o, x, y, w, h, performance.now()); return; }
+      case 'quantum': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawQuantum(this.ctx, o, x, y, w, h, performance.now()); return; }
     }
   }
   drawStroke(o) {
@@ -580,6 +595,26 @@ export class Board {
     }
     let w = 0;
     lines.forEach((l, i) => { ctx.fillText(l, x, y + i * fs * 1.25); w = Math.max(w, ctx.measureText(l).width); });
+    // a worked step's note: what was done, or what went wrong
+    if (o.note && !o._editing) {
+      const nf = Math.max(11, fs * 0.6);
+      ctx.font = `italic ${nf}px "Segoe UI", system-ui, sans-serif`;
+      ctx.fillStyle = o.noteOk === false ? '#ff9f43' : o.noteOk ? '#3ddc97' : '#9fb0bc';
+      const nw = ctx.measureText(o.note).width, gap = Math.max(14, fs * 0.8);
+      if (x + w + gap + nw < this.W - 50) ctx.fillText(o.note, x + w + gap, y + (fs - nf) * 0.55);
+      else {
+        // no room beside it: wrap underneath, inside the board
+        const room = Math.max(160, this.W - 50 - x), out = [];
+        let cur = '';
+        for (const wd of o.note.split(' ')) {
+          const t = cur ? cur + ' ' + wd : wd;
+          if (cur && ctx.measureText(t).width > room) { out.push(cur); cur = wd; } else cur = t;
+        }
+        if (cur) out.push(cur);
+        out.forEach((l, i) => ctx.fillText(l, x, y + lines.length * fs * 1.25 + i * nf * 1.3));
+      }
+      ctx.font = `${fs}px "Segoe UI", system-ui, sans-serif`;
+    }
     o.w = w / this.view.s; o.h = (lines.length * fs * 1.25) / this.view.s;
     if (o.link && o.link.color) {
       ctx.fillStyle = o.link.color;
@@ -616,7 +651,7 @@ export class Board {
         const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
         return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
       }
-      case 'graph': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'graph': case 'quantum': case 'balance': return box(o.x, o.y, o.x + o.w, o.y + o.h);
       case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
       case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
       case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }
@@ -698,7 +733,7 @@ export class Board {
       return;
     }
     if (interactive && this.tool !== 'eraser') {
-      const hit = this.hitObject(wx, wy, ['graph', 'solid', 'tag', 'text']);
+      const hit = this.hitObject(wx, wy, ['graph', 'solid', 'tag', 'text', 'quantum', 'balance']);
       if (hit) return this.startInteract(hit, X, Y, wx, wy, e);
     }
     if (this.tool === 'eraser') {
@@ -712,7 +747,7 @@ export class Board {
       this.mode = null;
       const hit = this.hitObject(wx, wy, ['text', 'tag']);
       if (hit && hit.type === 'tag') this.editTag(hit);
-      else if (hit) this.editText(hit);
+      else if (hit) { if (this.mathHitAt(hit, wx, wy)) return this.startInteract(hit, X, Y, wx, wy, e); this.editText(hit); }
       else this.editText(null, wx, wy);
       return;
     }
@@ -1030,6 +1065,8 @@ export class Board {
         if (txt !== oldText) { this.checkpoint(); changedText = true; if (txt) o.text = txt; else this.page.objects = this.objects.filter((x) => x !== o); }
       }
       this.lastText = txt ? o : this.lastText;
+      if (changedText) { delete o.note; delete o.noteOk; }
+      if (changedText && txt) this.stepCheck(o, isNew);
       if (changedText && this.role === 'notes') this.app.follow.onText(o, this, !txt);
       this.changed();
       if (next) { const n = next; next = null; this.editText(null, n[0], n[1], n[2]); }
@@ -1606,7 +1643,15 @@ export class Board {
   startInteract(o, X, Y, wx, wy, e) {
     this.mode = 'interact';
     this.inter = { o, X0: X, Y0: Y, moved: false, kind: null, saved: false };
+    if (o.type === 'text') { const mh = this.mathHitAt(o, wx, wy); if (mh) { this.inter.kind = 'mathgrab'; this.inter.mh = mh; this.dirty(); return; } }
     if (o.type === 'tag' || o.type === 'text') { this.inter.kind = 'click'; return; }
+    if (o.type === 'quantum') {
+      const [sx, sy, sw, sh] = this.screenRect(o);
+      const r = quantumPress(o, X - sx, Y - sy, sw, sh);
+      this.inter.kind = r === 'drag' ? 'qdrag' : r ? 'qdone' : 'move';
+      this.dirty();
+      return;
+    }
     this.setActive(o.id);
     if (o.type === 'solid') {
       if (this.ptsFor === o.id && this.tapEdge(o, X, Y)) { this.inter.kind = 'tap'; return; }
@@ -1669,6 +1714,7 @@ export class Board {
   updateInteract(X, Y, lx, ly, wx, wy) {
     const it = this.inter;
     const o = it.o;
+    if (it.kind === 'mathgrab') return this.updateMath(it, X, Y, wx, wy);
     if (!it.moved && Math.hypot(X - it.X0, Y - it.Y0) < 3) return;
     if (!it.saved && it.kind !== 'rotate' && it.kind !== 'gpan' && it.kind !== 'click') { this.checkpoint(); it.saved = true; }
     it.moved = true;
@@ -1693,6 +1739,7 @@ export class Board {
         break;
       }
       case 'move': o.x += dx / this.view.s; o.y += dy / this.view.s; break;
+      case 'qdrag': { const [sx, sy, sw, sh] = this.screenRect(o); quantumDrag(o, X - sx, Y - sy, sw, sh); break; }
       case 'gpan': {
         const ppu = ppuOf(o, o.w) * this.view.s;
         o.view.cx -= dx / ppu; o.view.cy += dy / ppu;
@@ -1707,6 +1754,8 @@ export class Board {
     const it = this.inter;
     this.inter = null;
     if (!it) return;
+    if (it.kind === 'mathgrab') return this.endMath(it);
+    if (it.kind === 'qdrag') quantumRelease(it.o);
     if (it.kind === 'click' && !it.moved) {
       if (it.o.type === 'tag') this.editTag(it.o);
       else if (it.o.type === 'text') this.editText(it.o);
@@ -1750,6 +1799,204 @@ export class Board {
         if (live) this.refreshPanels(o, true);
       }
       if (!live) { this.anim.delete(id); this.app.changed(this); }
+    }
+  }
+
+  // ---------- movable math ----------
+  mathCtx(o) {
+    const c = this._mathCtx || (this._mathCtx = document.createElement('canvas').getContext('2d'));
+    c.font = `${o.size}px "Segoe UI", system-ui, sans-serif`;
+    return c;
+  }
+  mathX(o, i) { return o.x + this.mathCtx(o).measureText(o.text.slice(0, i)).width; }
+  mathIndexAt(o, wx) {
+    const c = this.mathCtx(o), d = wx - o.x, t = o.text;
+    if (d < 0) return -1;
+    let a = 0;
+    for (let i = 0; i < t.length; i++) { const b = c.measureText(t.slice(0, i + 1)).width; if (d >= a && d < b) return i; a = b; }
+    return t.length;
+  }
+  // a press on a number or a term of a typed math line
+  mathHitAt(o, wx, wy) {
+    if (o.type !== 'text' || !o.text || o.text.includes('\n') || o._editing) return null;
+    if ((o.h || o.size) > o.size * 1.4) return null; // wrapped onto several lines
+    if (wy < o.y - o.size * 0.1 || wy > o.y + o.size * 1.3) return null;
+    const idx = this.mathIndexAt(o, wx);
+    if (idx < 0 || idx >= o.text.length) return null;
+    const P = parseLine(o.text);
+    if (!P && !/[=<>≤≥^*/×÷|⟩]|\d\s*[+−-]\s*\d/.test(o.text)) return null; // prose that merely contains a number
+    const num = numbersIn(o.text).find((n) => idx >= n.start && idx < n.end) || null;
+    const grab = P ? hitTerm(P, idx) : null;
+    if (!num && !grab) return null;
+    return { idx, num, P, grab };
+  }
+  updateMath(it, X, Y, wx, wy) {
+    const o = it.o, mh = it.mh;
+    const dx = X - it.X0, dy = Y - it.Y0;
+    if (!it.mode) {
+      if (Math.hypot(dx, dy) < 5) return;
+      it.moved = true;
+      const vertical = Math.abs(dy) > Math.abs(dx) * 1.2;
+      if (mh.num && (vertical || !mh.grab)) it.mode = 'scrub';
+      else if (mh.grab) it.mode = 'move';
+      else return;
+      if (it.mode === 'scrub') {
+        this.checkpoint();
+        const P = this.app.playground;
+        if (this.role === 'notes' && P) { P.checkpoint(); this.markPaired(); }
+        it.text0 = o.text;
+        delete o.note;
+      }
+    }
+    if (it.mode === 'scrub') {
+      const n = mh.num, t0 = it.text0;
+      const step = n.dec ? Math.pow(10, -n.dec) : 1;
+      let k = n.start - 1;
+      while (k >= 0 && t0[k] === ' ') k--;
+      const opAt = k >= 0 && /[+\-−]/.test(t0[k]) ? k : -1;
+      let j = opAt - 1;
+      while (j >= 0 && t0[j] === ' ') j--;
+      const binary = opAt >= 0 && j >= 0 && !/[=(^*/×÷]/.test(t0[j]);
+      const v0 = (opAt >= 0 && t0[opAt] !== '+' ? -1 : 1) * parseFloat(n.txt);
+      const v = +(v0 + Math.round(-dy / 7) * step).toFixed(n.dec);
+      const mag = Math.abs(v).toFixed(n.dec);
+      const head = opAt >= 0
+        ? t0.slice(0, opAt) + (binary ? (v < 0 ? '-' : '+') : v < 0 ? '-' : '') + t0.slice(opAt + 1, n.start)
+        : t0.slice(0, n.start) + (v < 0 ? '-' : '');
+      o.text = head + mag + t0.slice(n.end);
+      it.badge = { v, start: head.length, end: head.length + mag.length };
+      if (this.role === 'notes') this.app.follow.liveText(o);
+      this.dirty();
+      return;
+    }
+    it.at = [wx, wy];
+    it.drop = this.mathDropAt(it, wx, wy);
+    this.dirty();
+  }
+  mathDropAt(it, wx, wy) {
+    const o = it.o, P = it.mh.P, g = it.mh.grab;
+    if (Math.abs(wy - (o.y + o.size * 0.6)) > o.size * 2.6) return null; // dragged away: cancel
+    const eqX = (this.mathX(o, P.eq) + this.mathX(o, P.eq + 1)) / 2;
+    const side = wx < eqX ? 0 : 1;
+    const idx = this.mathIndexAt(o, wx);
+    if (g.part === 'term' && side === g.side) {
+      for (const t of P.sides[side]) if (t !== g.term && idx >= t.start && idx < t.end) return { side, onTerm: t };
+    }
+    let best = null, bd = Infinity;
+    for (const sl of dropSlots(P)) {
+      if (sl.side !== side) continue;
+      const sx = this.mathX(o, sl.at) + (sl.end ? o.size * 0.25 : -o.size * 0.25);
+      const d = Math.abs(wx - sx);
+      if (d < bd) { bd = d; best = { side, k: sl.k, x: sx }; }
+    }
+    return best;
+  }
+  endMath(it) {
+    const o = it.o, notes = this.role === 'notes';
+    if (!it.mode) { this.editText(o); return; }
+    if (it.mode === 'scrub') {
+      delete o.note; delete o.noteOk;
+      this.stepCheck(o, false);
+      if (notes && !this.app.follow.liveText(o)) this.app.follow.onText(o, this);
+      this.changed();
+      return;
+    }
+    const d = it.drop;
+    if (!d) { this.dirty(); return; }
+    const P = it.mh.P;
+    const res = applyMove(P, it.mh.grab, d);
+    if (!res.ok) { if (res.why) this.toast(res.why); this.dirty(); return; }
+    this.checkpoint();
+    if (!res.newLine) {
+      o.text = o.text.slice(0, P.off) + res.text;
+      o.note = res.note; o.noteOk = true;
+      if (notes) this.app.follow.onText(o, this);
+    } else {
+      const n = this.insertStep(o, res.text, res.note);
+      if (notes) this.app.follow.onText(n, this);
+    }
+    this.changed();
+  }
+  // a new worked step goes right under its line, "=" under "=", and pushes what follows down
+  insertStep(o, text, note) {
+    const lh = o.size * 1.6;
+    const below = o.y + o.size * 0.6;
+    for (const x of this.objects) {
+      if (x === o) continue;
+      if (x.type === 'text' && x.y > below) x.y += lh;
+      else if (x.type === 'tag' && x.y > below + o.size) x.y += lh;
+      else if (x.type === 'stroke' && bbox(x.pts).minY > below + o.size * 0.4) x.pts = x.pts.map(([a, b, ...r]) => [a, b + lh, ...r]);
+    }
+    const n = { type: 'text', id: uid(), x: o.x, y: o.y + lh, text, color: o.color, size: o.size, note, noteOk: true };
+    if (o.wrap) n.wrap = o.wrap;
+    const P = parseLine(o.text), Q = parseLine(text);
+    if (P && Q) n.x = this.mathX(o, P.eq) - this.mathCtx(n).measureText(text.slice(0, Q.eq)).width;
+    this.objects.push(n);
+    this.lastText = n;
+    return n;
+  }
+  // a line typed under an equation is checked against it, and lined up on its "="
+  stepCheck(o, align) {
+    if (o.type !== 'text' || !o.text || o.text.includes('\n')) return;
+    const Q = parseLine(o.text);
+    if (!Q) return;
+    const prev = this.objects.filter((x) => x !== o && x.type === 'text' && x.text && !x.text.includes('\n') && x.y < o.y - o.size * 0.3 && x.y > o.y - o.size * 4.5 && parseLine(x.text))
+      .sort((a, b) => b.y - a.y)[0];
+    if (!prev) return;
+    const P = parseLine(prev.text);
+    const r = checkStep(prev.text.slice(P.off), o.text.slice(Q.off));
+    if (!r) return;
+    o.note = r.note; o.noteOk = r.ok;
+    if (align) o.x = this.mathX(prev, P.eq) - this.mathCtx(o).measureText(o.text.slice(0, Q.eq)).width;
+  }
+  drawMathDrag() {
+    const it = this.inter, o = it.o, mh = it.mh, ctx = this.ctx;
+    const s = this.view.s;
+    const box = (i0, i1, col, fill) => {
+      const [x0, y0] = this.toScreen(this.mathX(o, i0), o.y);
+      const [x1] = this.toScreen(this.mathX(o, i1), o.y);
+      ctx.beginPath(); ctx.roundRect(x0 - 3, y0 - 2, x1 - x0 + 6, o.size * s * 1.25 + 4, 6);
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (col) { ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.stroke(); }
+    };
+    if (it.mode === 'scrub' && it.badge) {
+      box(it.badge.start, it.badge.end, '#4aa3ff', 'rgba(74,163,255,0.18)');
+      const [bx, by] = this.toScreen(this.mathX(o, it.badge.start), o.y);
+      ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = '#4aa3ff'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText('↕ drag to change', bx, by - 4);
+      return;
+    }
+    if (!mh.grab) {
+      if (mh.num) box(mh.num.start, mh.num.end, 'rgba(74,163,255,0.8)');
+      return;
+    }
+    const g = mh.grab, P = mh.P;
+    const r = g.part === 'coef' ? g.term.coefRange : g.part === 'den' ? g.term.denRange : [g.term.signAt >= 0 ? g.term.signAt : g.term.start, g.term.end];
+    box(r[0], r[1], '#ffd23f', 'rgba(255,210,63,0.16)');
+    if (it.mode !== 'move') return;
+    // drop places
+    for (const sl of dropSlots(P)) {
+      const sx = this.mathX(o, sl.at) + (sl.end ? o.size * 0.25 : -o.size * 0.25);
+      const [X, Y] = this.toScreen(sx, o.y);
+      const on = it.drop && !it.drop.onTerm && it.drop.side === sl.side && it.drop.k === sl.k;
+      ctx.strokeStyle = on ? '#3ddc97' : 'rgba(255,255,255,0.22)'; ctx.lineWidth = on ? 3 : 1.5;
+      ctx.beginPath(); ctx.moveTo(X, Y - 2); ctx.lineTo(X, Y + o.size * s * 1.25 + 2); ctx.stroke();
+    }
+    if (it.drop && it.drop.onTerm) {
+      const t = it.drop.onTerm, like = g.part === 'term' && !t.opaque && !g.term.opaque && t.vars === g.term.vars;
+      box(t.signAt >= 0 ? t.signAt : t.start, t.end, like ? '#3ddc97' : '#ff9f43', like ? 'rgba(61,220,151,0.15)' : 'rgba(255,159,67,0.15)');
+    }
+    // the "=" lights up when the piece is about to cross it
+    const across = it.drop && it.drop.side !== g.side;
+    if (across) box(P.eq, P.eq + 1, '#c08bff', 'rgba(192,139,255,0.25)');
+    if (it.at) {
+      const [X, Y] = this.toScreen(it.at[0], it.at[1]);
+      const piece = o.text.slice(r[0], r[1]).trim();
+      const what = g.part === 'coef' ? (across ? `÷${piece}` : piece) : g.part === 'den' ? (across ? `×${piece}` : piece) : across ? (piece.startsWith('-') ? '+' + piece.slice(1).trim() : '−' + piece.replace(/^\+\s*/, '')) : piece;
+      ctx.font = `600 ${Math.max(14, o.size * s * 0.9)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.fillStyle = across ? '#c08bff' : '#ffd23f'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      ctx.fillText(what, X, Y - 10);
     }
   }
 
