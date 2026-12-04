@@ -2678,11 +2678,13 @@ export class Board {
     if (!r.classList.contains('hidden') && !sub) return this.closeRadial();
     const items = sub === 'solids'
       ? Object.entries(SOLID_KINDS).map(([k, v]) => ({ id: 'solid:' + k, label: v.name, zh: v.zh }))
+      : sub === 'files'
+        ? [{ id: 'png', label: 'PNG', zh: '图片' }, { id: 'print', label: 'Print', zh: '打印' }, { id: 'read', label: 'Read picture', zh: '识图' }]
       : sub === 'bg'
         ? [{ id: 'bg:slate', label: 'Slate' }, { id: 'bg:green', label: 'Chalk' }, { id: 'bg:black', label: 'Black' }, { id: 'bg:white', label: 'White' }, { id: 'pat:none', label: 'Plain' }, { id: 'pat:grid', label: 'Grid' }, { id: 'pat:lines', label: 'Lines' }]
         : [
           { id: 'graph', label: 'Graph', zh: '函数' }, { id: 'solids', label: 'Solids', zh: '立体' }, { id: 'text', label: 'Text', zh: '文字' },
-          { id: 'bg', label: 'Board', zh: '背景' }, { id: 'png', label: 'Export', zh: '导出' }, { id: 'teach', label: 'Teach', zh: '笔迹' },
+          { id: 'bg', label: 'Board', zh: '背景' }, { id: 'files', label: 'Export', zh: '导出' }, { id: 'teach', label: 'Teach', zh: '笔迹' },
           { id: 'fit', label: 'Fit all', zh: '全览' }, { id: 'help', label: 'Help', zh: '帮助' },
         ];
     const ob = this.orb.getBoundingClientRect(), eb = this.el.getBoundingClientRect();
@@ -2708,7 +2710,7 @@ export class Board {
   }
   closeRadial() { this.radial.classList.add('hidden'); this.radial.classList.remove('open'); }
   radialAction(id) {
-    if (id === 'solids' || id === 'bg') return this.toggleRadial(id);
+    if (id === 'solids' || id === 'bg' || id === 'files') return this.toggleRadial(id);
     this.closeRadial();
     if (id.startsWith('solid:')) return this.insertSolid(id.slice(6));
     if (id.startsWith('bg:')) { this.page.bg = id.slice(3); this.changed(); return; }
@@ -2717,6 +2719,8 @@ export class Board {
       case 'graph': this.insertGraph(); break;
       case 'text': this.setTool('text'); this.toast('Click anywhere to type'); break;
       case 'png': this.exportPNG(); break;
+      case 'print': this.app.paper.print(this); break;
+      case 'read': this.app.paper.pick(this); break;
       case 'teach': this.app.openTeach(); break;
       case 'fit': this.fitAll(); break;
       case 'help': this.app.openHelp(); break;

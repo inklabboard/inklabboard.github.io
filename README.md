@@ -16,6 +16,8 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 | ⓘ **Measurements** | Volume, surface area, V − E + F, adjustable dimensions. |
 | ▢ **Shape cleanup** | Rough circles, rectangles, triangles and lines snap to clean shapes. |
 | 🖥 **Two boards** | Notes, Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
+| 📷 **Read a picture** | 📷 in the top bar, or drop / paste an image: the text in it is read on the device (no upload) and added to your notes line by line, so the playground acts on it like typed notes. |
+| 🖨 **Print** | 🖨 in the top bar prints every page of the board on white paper (or saves it as a PDF). |
 | 📄 **Classroom basics** | Pages, pen and highlighter, eraser (partial), lasso select / move / scale / duplicate, text, undo/redo, backgrounds (slate, chalk green, black, white, grid, lines), PNG export, save/open `.json`, radial menu, keyboard shortcuts, full screen, works offline (PWA). |
 | ✍ **Teach my handwriting** | Write a few samples of your own symbols and recognition adapts to your handwriting. |
 
@@ -47,5 +49,6 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 
 - Physics engine: [Matter.js](https://brm.io/matter-js/) 0.20 by Liam Brummitt (MIT), in `vendor/`.
 - Sketch recognition model trained on Google's [Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset) (CC BY 4.0).
+- Picture reading: [Tesseract.js](https://github.com/naptha/tesseract.js) 5.1.1 with the English model from tessdata (Apache-2.0), in `vendor/tesseract/`, loaded only when a picture is read.
 - Handwritten-letter model trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) (NIST).
 - Picture cards use the free [Wikipedia](https://www.wikipedia.org/) and [Wikidata](https://www.wikidata.org/) APIs; text and images keep their original licences.

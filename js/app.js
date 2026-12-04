@@ -9,6 +9,7 @@ import { Living } from './living.js';
 import { Topics } from './topics.js';
 import { Buddy } from './buddy.js';
 import { netNow } from './nets.js';
+import { Paper } from './paper.js';
 
 const KEY = 'inklab.state.v1';
 
@@ -27,6 +28,7 @@ class App {
     this.living = new Living(this);
     this.topics = new Topics(this);
     this.buddy = new Buddy(this);
+    this.paper = new Paper(this);
     // the drawing and handwriting readers load in the background (offline, from models/)
     netNow('sketchnet'); netNow('letternet');
     this.load();
@@ -124,6 +126,8 @@ class App {
     document.querySelectorAll('[data-layout]').forEach((b) => (b.onclick = () => this.setLayout(b.dataset.layout)));
     document.getElementById('btn-settings').onclick = () => this.openSettings();
     document.getElementById('btn-help').onclick = () => this.openHelp();
+    document.getElementById('btn-read').onclick = () => this.paper.pick(this.current);
+    document.getElementById('btn-print').onclick = () => this.paper.print(this.layout === 'notes' ? this.notes : this.current);
     document.getElementById('btn-full').onclick = () => {
       if (document.fullscreenElement) document.exitFullscreen();
       else document.documentElement.requestFullscreen?.();
@@ -254,7 +258,9 @@ class App {
         <div><h3>🌱 Living drawings</h3><p>In the Notes layout, draw in your notes and it comes alive on the left. Circles, boxes and triangles become real objects that fall, roll and stack. Lines and curves become ramps and hills. Draw a box with two circles on its edge and you get a car on wheels. Arrows between shapes make a diagram with flowing dots (water cycle, food chain, flowchart), and writing inside a shape becomes its label. An arrow from a ball into empty space launches it and draws its path. Quick doodles become polished, living versions: a stick figure walks and waves, a sun shines, a house smokes, a tree sways, and smileys, flowers, hearts, stars and clouds work too. Draw a circuit (a battery as the two-line symbol, a long line for + and a short one for −, circles for bulbs, and wires) and the current really flows: bulbs in series share it and glow dimmer, bulbs on their own branch stay bright, a bare wire across the battery is a short circuit, and a gap is an open circuit. Tap a wire on the left to add a switch, tap it again to close it. Draw a level line with tick marks and it becomes a number line: write numbers under the ticks to set the scale, draw arcs between ticks as hops and a frog acts them out while the equation builds (2 + 3 − 1 = 4), put dots on it to mark values, or tap the line on the left to send the frog there. Change a drawing on the right (add to it, erase part of it, undo) and its old reading is undone and it is read again. Grab anything on the left and throw it. The pill at the top has pause, a nudge, Earth / Moon / Space gravity and reset.</p></div>
         <div><h3>▢ Clean shapes</h3><p>A single large circle, rectangle, triangle or line drawn with the Smart pen snaps to a neat shape.</p></div>
         <div><h3>🖐 Navigate</h3><p>Wheel / pinch to zoom, two fingers / space-drag / right-drag to pan. Scroll over a graph to zoom the graph. Shift-drag a graph or solid to move it.</p></div>
-        <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export PNG, teach your handwriting. Drag the orb anywhere.</p></div>
+        <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export (PNG, print, read a picture), teach your handwriting. Drag the orb anywhere.</p></div>
+        <div><h3>📷 Read a picture</h3><p>📷 in the top bar (or menu orb → Export → <b>Read picture</b>), or drop a picture on the board, or paste one (Ctrl+V). The text in it (a worksheet, a textbook page, a photo of the whiteboard, a screenshot) is read right here on your device and added to your notes line by line, so the playground acts on it just like typed notes: equations graph, reactions balance, charges make fields. Printed text reads best; tap any line to fix a misread. The reader loads the first time you use it (about 10 MB), then works offline.</p></div>
+        <div><h3>🖨 Print</h3><p>🖨 in the top bar (or menu orb → Export → <b>Print</b>) prints every page of that board on white paper, one page per sheet. Choose “Save as PDF” in the print window to keep a digital copy.</p></div>
       </div>
       <p class="keys"><kbd>S</kbd> smart pen · <kbd>P</kbd> pen · <kbd>H</kbd> highlighter · <kbd>E</kbd> eraser · <kbd>V</kbd> select · <kbd>T</kbd> text · <kbd>Ctrl Z</kbd>/<kbd>Ctrl Y</kbd> undo/redo · <kbd>0</kbd> fit · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> pages</p>
       <p class="muted">Top bar: <b>Notes</b> playground + your notes · <b>Single</b> one board · <b>Dual</b> two independent boards side by side · <b>Sync</b> both screens show the same board.</p>`, 'wide');

@@ -346,3 +346,14 @@ body[data-layout="notes"] .board[data-role="playground"] { flex: 1.55 1 0; }
 .mk:hover { background: #2c3a44; }
 .mk:active { background: #2f6fb5; }
 .mk.fn { background: #1a2329; color: #9fd0ff; }
+
+/* printing: only the rendered pages, on white paper */
+#print-sheet { display: none; }
+@media print {
+  @page { margin: 12mm; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body > *:not(#print-sheet) { display: none !important; }
+  #print-sheet { display: block; }
+  #print-sheet img { display: block; width: 100%; height: auto; max-height: 270mm; object-fit: contain; break-after: page; page-break-after: always; }
+  #print-sheet img:last-child { break-after: auto; page-break-after: auto; }
+}
