@@ -52,4 +52,5 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 - Picture reading: [Tesseract.js](https://github.com/naptha/tesseract.js) 5.1.1 with the English model from tessdata (Apache-2.0), in `vendor/tesseract/`, loaded only when a picture is read.
 - Handwritten-letter model trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) (NIST).
 - Whole-word handwriting model: [xournalpp-htr-online-htr](https://huggingface.co/PellelNitram/xournalpp-htr-online-htr) by Martin Lellep (MIT), trained on IAM-OnDB (research-use terms), run with [onnxruntime-web](https://github.com/microsoft/onnxruntime) (MIT).
+- Handwritten math symbols (π θ ÷ ≤ ≥) from the [Detexify](https://github.com/kirel/detexify-data) training data by Daniel Kirsch, under the [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/1-0/); `models/symbols.json` is a derived database under the same licence.
 - Picture cards use the free [Wikipedia](https://www.wikipedia.org/) and [Wikidata](https://www.wikidata.org/) APIs; text and images keep their original licences.

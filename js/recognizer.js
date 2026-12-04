@@ -69,7 +69,7 @@ const CONFUSE = {
   't': [['+', 0.6]], '+': [['t', 0.8]], 'c': [['(', 0.8]], '(': [['c', 0.8]], 'x': [['×', 2]], 'u': [['v', 0.5]], 'v': [['u', 0.5]],
   'n': [['h', 0.8], ['r', 1.2]], 'r': [['n', 0.9]], 'a': [['9', 1.2], ['o', 1.4]], 'y': [['4', 1.6]], '4': [['y', 1.6]],
 };
-const OPERATORS = new Set(['+', '-', '=', '*', '/', '.']);
+const OPERATORS = new Set(['+', '-', '=', '*', '/', '.', '÷', '≤', '≥', '<', '>']);
 
 // ---------- path sampling ----------
 function samplePath(d) {
@@ -175,8 +175,20 @@ export function loadTemplates() {
       if (strokes.length) templates.push({ label, cloud: toCloud(strokes), user: false });
     }
   }
+  for (const t of extra) templates.push({ label: t.label, cloud: toCloud(t.strokes), user: false });
   for (const t of getUserSamples()) templates.push({ label: t.label, cloud: toCloud(t.strokes), user: true });
 }
+// real people's symbols (Detexify, ODbL): models/symbols.json is { label: [strokes, …] }
+let extra = [];
+export function addTemplates(byLabel) {
+  extra = Object.entries(byLabel).flatMap(([label, list]) => list.map((strokes) => ({ label, strokes })));
+  loadTemplates();
+}
+export async function loadSymbolSamples(url = new URL('../models/symbols.json', import.meta.url)) {
+  try { addTemplates(await (await fetch(url)).json()); } catch { /* the built-in shapes still work */ }
+}
+// $P distance between two glyphs (for choosing templates in dev tools)
+export const glyphDistance = (a, b) => greedy(toCloud(a), toCloud(b));
 export function getUserSamples() {
   try { return JSON.parse(localStorage.getItem(USER_KEY) || '[]'); } catch { return []; }
 }
@@ -187,7 +199,7 @@ export function addUserSample(label, strokes) {
   templates.push({ label, cloud: toCloud(strokes), user: true });
 }
 export function clearUserSamples() { localStorage.removeItem(USER_KEY); loadTemplates(); }
-export const KNOWN_LABELS = Object.keys(G).concat(['o', '-', '=', '.', 'i']).sort();
+export const KNOWN_LABELS = Object.keys(G).concat(['o', '-', '=', '.', 'i', '÷', '≤', '≥']).sort();
 
 // Classify one group of strokes with $P only. Returns [{label, lp}] (log-prob-ish), best first.
 export function classifyGlyph(strokes) {
@@ -197,6 +209,8 @@ export function classifyGlyph(strokes) {
   for (const t of templates) {
     let d = greedy(cloud, t.cloud);
     if (t.user) d *= 0.85; // trust the user's own handwriting more
+    // one pen stroke is an e far more often than a θ (a θ is a ring, then its bar)
+    if (t.label === 'θ' && !t.user && strokes.length === 1) d += 0.45;
     if (!best.has(t.label) || d < best.get(t.label)) best.set(t.label, d);
   }
   const arr = [...best.entries()].map(([label, d]) => ({ label, d })).sort((a, b) => a.d - b.d);
@@ -220,6 +234,7 @@ function isVLine(s, b) { return b.h > 2.2 * Math.max(b.w, 1) && straightness(s) 
 function heuristic(group, refH) {
   const { strokes, boxes, box: b } = group;
   const n = strokes.length;
+  if (group.div) return [{ label: '÷', lp: 0 }, { label: '+', lp: -3 }];
   if (n === 1 && Math.max(b.w, b.h) < 0.2 * refH) return [{ label: '.', lp: 0 }];
   if (strokes.every((s, i) => isHLine(s, boxes[i]))) {
     if (n === 1) return [{ label: '-', lp: 0 }];
@@ -299,6 +314,8 @@ function groupSymbols(strokes, refH) {
       const vGap = Math.max(it.b.minY - g.box.maxY, g.box.minY - it.b.maxY);
       const nested = ov > 0 && ov >= 0.7 * Math.max(Math.min(g.box.w, it.b.w), 1);
       const touch = ov > -0.05 * refH && g.strokes.some((s) => strokesTouch(s, it.s, Math.max(2.5, refH * 0.13)));
+      // a dot over a lone bar is the start of a ÷, not an i
+      if (isDot && g.strokes.length === 1 && isHLine(g.strokes[0], g.box) && !touch) continue;
       if (((ov > 0.45 * wMin || nested) && vGap < refH * 0.9) || touch || dotAbove) {
         g.strokes.push(it.s); g.boxes.push(it.b); g.idx.push(it.i);
         g.box = unionBox(g.boxes);
@@ -307,6 +324,20 @@ function groupSymbols(strokes, refH) {
       }
     }
     if (!merged) groups.push({ strokes: [it.s], boxes: [it.b], idx: [it.i], box: it.b });
+  }
+  // ÷: a short bar with a dot right above it and a dot right below it is one sign
+  for (let k = 0; k < groups.length; k++) {
+    const g = groups[k];
+    if (g.strokes.length !== 1 || !isHLine(g.strokes[0], g.box)) continue;
+    const near = (h, up) => h !== g && h.strokes.length === 1 && Math.max(h.box.w, h.box.h) < Math.min(0.6 * g.box.w, 0.6 * refH)
+      && h.box.cx > g.box.minX && h.box.cx < g.box.maxX && (up ? g.box.cy - h.box.maxY : h.box.minY - g.box.cy) > -2
+      && (up ? g.box.cy - h.box.cy : h.box.cy - g.box.cy) < 0.9 * Math.max(g.box.w, refH * 0.5);
+    const up = groups.find((h) => near(h, true)), dn = groups.find((h) => near(h, false));
+    if (!up || !dn) continue;
+    for (const h of [up, dn]) { g.strokes.push(h.strokes[0]); g.boxes.push(h.boxes[0]); g.idx.push(h.idx[0]); }
+    g.box = unionBox(g.boxes); g.div = true;
+    groups.splice(groups.indexOf(up), 1); groups.splice(groups.indexOf(dn), 1);
+    k = -1;
   }
   // lone dots (i / j dots drawn before the stem, or slightly off) join the stroke right below them
   for (let k = groups.length - 1; k >= 0; k--) {
@@ -346,6 +377,9 @@ function extractFractions(strokes, refH) {
       else if (boxes[j].minY > b.cy - 2 && boxes[j].minY - b.cy < 1.6 * refH) below.push(j);
     });
     const real = (arr) => arr.some((j) => !isHLine(strokes[j], boxes[j]));
+    // ÷: a dot over the bar and a dot under it is a sign, not a fraction
+    const dotty = (arr) => arr.length <= 2 && arr.every((j) => Math.max(boxes[j].w, boxes[j].h) < Math.min(0.45 * b.w, 0.4 * refH));
+    if (above.length && below.length && dotty(above) && dotty(below)) continue;
     if (above.length && below.length && real(above) && real(below)) {
       // '=' guard: bars of similar width stacked closely are an equals sign, not a fraction
       const fb = { num: above, den: below, bar: i };
@@ -414,9 +448,9 @@ function decode(strokes, opt = {}) {
         const lab = c.label === '×' ? '*' : c.label;
         // grammar penalties
         const prev = str.slice(-1);
-        if ('+=*/'.includes(lab) && ('+-=*/^('.includes(prev) || prev === '')) lp -= 3;
+        if ('+=*/÷≤≥'.includes(lab) && ('+-=*/÷≤≥^('.includes(prev) || prev === '')) lp -= 3;
         if (lab === '-' && '+-'.includes(prev)) lp -= 3;
-        if (lab === '=' && str.includes('=')) lp -= 4;
+        if ('=≤≥'.includes(lab) && /[=≤≥]/.test(str)) lp -= 4;
         if (lab === ')' && (str.match(/\(/g) || []).length <= (str.match(/\)/g) || []).length) lp -= 2.5;
         if (lab === '.' && !/[0-9]/.test(prev)) lp -= 2;
         str += lab;
@@ -465,3 +499,6 @@ export function recognizeSymbol(strokes) {
   return h || classifyGlyph(strokes);
 }
 export { rdp };
+
+// dev: symbol groups and candidates of a line
+export const _symbols = (strokes) => { if (!templates.length) loadTemplates(); return sequenceCandidates(strokes); };
