@@ -81,3 +81,61 @@ export function summary() {
   const p = window.inklab.playground.page.objects.map((o) => o.type + (o.kind ? ':' + o.kind : '')).join(',');
   return p ? s + ' | play=' + p : s;
 }
+
+// ---- a simple hand-like print alphabet (lower case, 60 high, baseline at 60) for handwriting checks ----
+const ln = (a, b, n = 14) => Array.from({ length: n }, (_, i) => [a[0] + (b[0] - a[0]) * i / (n - 1) + rnd() * 1.2, a[1] + (b[1] - a[1]) * i / (n - 1) + rnd() * 1.2]);
+const arc = (cx, cy, rx, ry, a0, a1, n = 30) => Array.from({ length: n }, (_, i) => { const t = a0 + (a1 - a0) * i / (n - 1); return [cx + rx * Math.cos(t) + rnd() * 1.2, cy + ry * Math.sin(t) + rnd() * 1.2]; });
+const GL = {
+  a: [(x) => arc(x + 14, 45, 14, 15, 0, 6.28), (x) => ln([x + 28, 30], [x + 30, 60])], b: [(x) => ln([x, 0], [x, 60]), (x) => arc(x + 14, 45, 14, 15, 3.14, 9.42)],
+  c: [(x) => arc(x + 15, 45, 15, 15, -0.7, -5.6)], d: [(x) => arc(x + 14, 45, 14, 15, 0, 6.28), (x) => ln([x + 28, 0], [x + 28, 60])],
+  e: [(x) => [...ln([x, 45], [x + 28, 45], 8), ...arc(x + 14, 45, 14, 15, 0, -5.3, 24)]], f: [(x) => [...arc(x + 18, 12, 10, 10, -0.3, -3.14, 10), ...ln([x + 8, 12], [x + 8, 60])], (x) => ln([x, 30], [x + 18, 30])],
+  g: [(x) => arc(x + 14, 45, 14, 15, 0, 6.28), (x) => [...ln([x + 28, 30], [x + 28, 72]), ...arc(x + 14, 72, 14, 10, 0, 3, 12)]],
+  h: [(x) => ln([x, 0], [x, 60]), (x) => [...arc(x + 13, 42, 13, 12, 3.14, 6.28, 14), ...ln([x + 26, 42], [x + 26, 60], 8)]],
+  i: [(x) => ln([x, 22], [x, 60]), (x) => ln([x, 6], [x + 1, 8], 3)], k: [(x) => ln([x, 0], [x, 60]), (x) => [...ln([x + 24, 26], [x + 2, 44], 10), ...ln([x + 2, 44], [x + 26, 60], 10)]],
+  l: [(x) => ln([x, 0], [x, 60])], m: [(x) => ln([x, 30], [x, 60]), (x) => [...arc(x + 11, 40, 11, 10, 3.14, 6.28, 12), ...ln([x + 22, 40], [x + 22, 60], 6)], (x) => [...arc(x + 33, 40, 11, 10, 3.14, 6.28, 12), ...ln([x + 44, 40], [x + 44, 60], 6)]],
+  n: [(x) => ln([x, 30], [x, 60]), (x) => [...arc(x + 13, 42, 13, 12, 3.14, 6.28, 14), ...ln([x + 26, 42], [x + 26, 60], 8)]],
+  o: [(x) => arc(x + 15, 45, 15, 15, -1.6, 4.7)], p: [(x) => ln([x, 30], [x, 84]), (x) => arc(x + 14, 45, 14, 15, 3.14, 9.42)],
+  r: [(x) => ln([x, 30], [x, 60]), (x) => arc(x + 12, 40, 12, 10, 3.14, 5.6, 12)],
+  s: [(x) => [...arc(x + 12, 38, 11, 8, -0.4, -4.2, 14), ...arc(x + 12, 52, 11, 8, -1.6, 2.6, 14)]],
+  t: [(x) => ln([x + 8, 8], [x + 8, 60]), (x) => ln([x, 30], [x + 18, 30])], u: [(x) => [...ln([x, 30], [x, 48], 8), ...arc(x + 13, 48, 13, 12, 3.14, 0, 14)], (x) => ln([x + 26, 30], [x + 26, 60])],
+  w: [(x) => [...ln([x, 30], [x + 10, 60], 8), ...ln([x + 10, 60], [x + 20, 36], 8), ...ln([x + 20, 36], [x + 30, 60], 8), ...ln([x + 30, 60], [x + 40, 30], 8)]],
+  y: [(x) => ln([x, 30], [x + 14, 60]), (x) => ln([x + 28, 30], [x + 6, 84])],
+  H: [(x) => ln([x, 0], [x, 60]), (x) => ln([x + 36, 0], [x + 36, 60]), (x) => ln([x, 30], [x + 36, 30])],
+};
+const GW = { a: 36, b: 32, c: 32, d: 36, e: 32, f: 26, g: 36, h: 32, i: 14, k: 30, l: 12, m: 52, n: 32, o: 34, p: 32, r: 26, s: 28, t: 22, u: 32, w: 44, y: 32, H: 44, ' ': 30 };
+// strokes for a line of writing at (ox, oy), scale sc
+export function write(text, ox, oy, sc = 1.4) {
+  let x = 0; const out = [];
+  for (const ch of text) {
+    for (const f of GL[ch] || []) out.push(f(x).map((p) => [ox + p[0] * sc, oy + p[1] * sc]));
+    x += (GW[ch] || 30) + 8;
+  }
+  return out;
+}
+
+// the whole smart pen, case by case: each case drawn alone on a clean page
+export async function pipeline(only) {
+  const out = {};
+  const L = (P, w = 3) => sloppy(P, { wob: w, closed: false, round: 0.05 });
+  const lnS = (a, b, n = 20) => Array.from({ length: n }, (_, i) => [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]);
+  const circ = (cx, cy, r) => Array.from({ length: 44 }, (_, i) => { const t = i / 40 * 6.283; return [cx + r * Math.cos(t) + rnd() * 3, cy + r * Math.sin(t) + rnd() * 3]; });
+  const cases = {
+    'words: the sun / a tree': () => [[write('the sun', 60, 80, 1.2), 3200], [write('a tree', 60, 220, 1.2), 3500]],
+    'words: Hi + dog same line': () => [[write('Hi', 60, 80, 1.4), 3200], [write('dog', 220, 80, 1.4), 3500]],
+    'two circles side by side': () => [[[circ(150, 200, 60)], 600], [[circ(320, 200, 60)], 3800]],
+    'circle and square side by side': () => [[[circ(150, 200, 60)], 600], [[move(sloppy(SHAPES.square, { wob: 4 }), 250, 140, 0.8)], 3800]],
+    'square + triangle side by side': () => [[[move(sloppy(SHAPES.square, { wob: 4 }), 60, 140, 0.8)], 600], [[move(sloppy(SHAPES.tri, { wob: 4 }), 220, 140, 0.8)], 3800]],
+    'cube': () => [[[[...lnS([300, 300], [450, 300]), ...lnS([450, 300], [450, 450]).slice(1), ...lnS([450, 450], [300, 450]).slice(1), ...lnS([300, 450], [300, 300]).slice(1)], [...lnS([350, 250], [500, 250]), ...lnS([500, 250], [500, 400]).slice(1)], lnS([300, 300], [350, 250], 8), lnS([450, 300], [500, 250], 8), lnS([450, 450], [500, 400], 8)], 5000]],
+    'house (box + roof)': () => [[[move(sloppy([[0, 0], [160, 0], [160, 140], [0, 140]], { wob: 3 }), 100, 300), move(sloppy([[0, 0], [80, -90], [160, 0]], { wob: 3, closed: false }), 100, 295)], 4500]],
+    'stick figure': () => [[[circ(300, 200, 40), lnS([300, 240], [300, 380]), lnS([240, 290], [360, 290]), lnS([300, 380], [250, 470]), lnS([300, 380], [350, 470])], 4500]],
+    'arrow one stroke': () => [[[L([[100, 300], [400, 300], [370, 275], [400, 300], [368, 325]])], 3500]],
+    'pentagon': () => [[[move(sloppy(SHAPES.pent, { wob: 4, gap: 0.2 }), 100, 100)], 3500]],
+  };
+  for (const [k, f] of Object.entries(cases)) {
+    if (only && !k.includes(only)) continue;
+    reseed(17); reset();
+    for (const [strokes, settle] of f()) await draw(strokes, { gap: 220, settle });
+    out[k] = summary();
+  }
+  return out;
+}

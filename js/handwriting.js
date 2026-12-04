@@ -103,7 +103,7 @@ function readWord(net, S, H) {
       for (let k = 1; k <= 6 && h.i + k <= n; k++) {
         const cs = groupChars(h.i, k);
         if (!cs) continue;
-        for (const c of cs.slice(0, 4)) next.push({ i: h.i + k, str: h.str + c.c, lp: h.lp + c.lp - (k > 1 ? 0.15 * (k - 1) : 0) });
+        for (const c of cs.slice(0, 4)) next.push({ i: h.i + k, str: h.str + c.c, lp: h.lp + c.lp - (k > 1 ? 0.15 * (k - 1) : 0), k0: h.i === 0 ? k : h.k0 });
       }
     }
     // keep the best few for every point reached: a letter of many strokes (H in five pieces)
@@ -121,11 +121,22 @@ function readWord(net, S, H) {
     let score = h.lp / h.str.length, lex = false, text = h.str;
     if (LEX.has(f)) { score += 1.6; lex = true; text = f; }
     else if (f.length >= 4) { const near = nearWord(f); if (near) { score += 0.8; lex = true; text = near; } }
-    if (!best || score > best.score) best = { score, text, lp: h.lp, n: h.str.length, lex, raw: h.str };
+    if (!best || score > best.score) best = { score, text, lp: h.lp, n: h.str.length, lex, raw: h.str, k0: h.k0 };
   }
   // keep a capital at the start when it was written as one ("Hi", "Paris")
   // (c, o, s, v… look the same in both cases, so those stay small)
-  if (/^[A-JLMNQRTY]/.test(best.raw) && best.text.length > 1) best.text = best.text[0].toUpperCase() + best.text.slice(1);
+  // (c, o, s, v… look the same in both cases, so those are capital only when as tall as the tall letters)
+  const first = best.raw[0] || '';
+  let cap = /^[ABDEGHIJLNQRT]/.test(first);
+  if (/^[CKMOPSUVWXYZF]/.test(first) && best.k0) {
+    const g = S.slice(0, best.k0), gh = Math.max(...g.map((x) => x.b.maxY)) - Math.min(...g.map((x) => x.b.minY));
+    // taller than the rest of the word's letters (dots and crossbars aside)
+    const top = Math.max(...S.map((x) => x.b.h));
+    const rest = S.slice(best.k0).map((x) => x.b.h).filter((h) => h > top * 0.3).sort((a, b) => a - b);
+    // f is tall anyway: a capital F must top even the tall letters (h, l, t)
+    cap = rest.length > 0 && gh > (first === 'F' ? rest[rest.length - 1] * 1.1 : rest[Math.floor(rest.length / 2)] * 1.25);
+  }
+  if (cap && best.text.length > 1) best.text = best.text[0].toUpperCase() + best.text.slice(1);
   else if (!best.lex) best.text = best.raw;
   return best;
 }

@@ -1268,7 +1268,25 @@ export class Board {
       if (boxGap(boxes[i], boxes[j]) < gapT) parent[find(i)] = find(j);
     const groups = new Map();
     strokes.forEach((s, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); });
-    return [...groups.values()];
+    // words on one line belong together ("a tree"): letter-sized groups side by side, a word-gap apart
+    const gs = [...groups.values()];
+    const B = gs.map((g) => unionBox(g.map((x) => bbox(x.pts))));
+    const lp = gs.map((_, i) => i);
+    const lf = (i) => (lp[i] === i ? i : (lp[i] = lf(lp[i])));
+    const letterish = (b) => b.h * this.view.s >= 14 && b.h * this.view.s <= 300;
+    for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) {
+      const a = B[i], b = B[j];
+      if (!letterish(a) || !letterish(b)) continue;
+      const lo = Math.min(a.h, b.h), hi = Math.max(a.h, b.h);
+      if (hi > lo * 2.6) continue;
+      const ov = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+      if (ov < lo * 0.5) continue;
+      const gap = Math.max(a.minX - b.maxX, b.minX - a.maxX);
+      if (gap < hi * 1.1) lp[lf(i)] = lf(j);
+    }
+    const lines = new Map();
+    gs.forEach((g, i) => { const r = lf(i); if (!lines.has(r)) lines.set(r, []); lines.get(r).push(...g); });
+    return [...lines.values()];
   }
   recognize(strokes, manual) {
     const S = this.app.settings;
