@@ -8,6 +8,7 @@ import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid } from './util.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
+import { findChem, newChem } from './chem.js';
 
 // longer / more specific phrases first
 const SOLID_WORDS = [
@@ -116,6 +117,7 @@ export class Follower {
     if (L.solids.length === 1 && !L.curves.length) {
       const ob = P.find(L.solids[0]);
       if (ob && ob.type === 'balance' && linearInfo(line)) { ob.eq = line; P.dirty(); return true; }
+      if (ob && ob.type === 'chem' && ob.kind === 'reaction') { const c = findChem(line); if (c && c.kind === 'reaction') { ob.p = { ...c.p }; ob._sim = null; P.dirty(); return true; } }
       if (ob && ob.type === 'quantum') { const q = findQuantum(line); if (q && q.kind === ob.kind) { ob.p = { ...q.p }; ob._sim = null; P.dirty(); return true; } }
     }
     return false;
@@ -161,6 +163,16 @@ export class Follower {
     if (q && q.update) {
       const o = [...P.objects].reverse().find((x) => x.type === 'quantum');
       if (o && ('n' in q.update || 'l' in q.update) && ['box', 'osc', 'orbital'].includes(o.kind)) { updateQuantum(o, q.update); return o; }
+    }
+    // chemistry: a reaction, a molecule or an element
+    const ch = findChem(line);
+    if (ch) {
+      const o = newChem(ch);
+      P.objects.push(o);
+      link.solids.push(o.id);
+      link.chem = true;
+      link.color = link.color || '#3ddc97';
+      return o;
     }
     // an equation with one unknown ("2x + 3 = 7") → a balance scale
     const lin = linearInfo(line.replace(/^[^=:]*:\s*/, (m) => (/[a-z]{3,}/i.test(m) ? '' : m)));
@@ -317,11 +329,11 @@ export class Follower {
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
     // newest of each panel kind is shown; older ones wait off to the side
-    const PANEL_TYPES = ['graph', 'balance', 'quantum'];
+    const PANEL_TYPES = ['graph', 'balance', 'quantum', 'chem'];
     // (two quantum panels may stay up together: lessons compare them — box vs oscillator)
-    const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' ? -2 : -1))
+    const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' || t === 'chem' ? -2 : -1))
       .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
-    while (panels.length > 3) panels.splice(panels.findIndex((o) => o.type === 'quantum'), 1);
+    while (panels.length > 3) panels.splice(panels.findIndex((o) => o.type === 'quantum' || o.type === 'chem'), 1);
     P.view = { s: 1, tx: 0, ty: 0 };
     const top = 52, bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
     // picture cards keep a column on the right
@@ -347,6 +359,7 @@ export class Follower {
         let w, h;
         if (o.type === 'graph') { w = Math.min(c.w, 680, c.h * 1.35); h = Math.min(c.h, w * 0.8); }
         else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
+        else if (o.type === 'chem') { w = Math.min(c.w, 680); h = Math.min(c.h, Math.max(320, w * 0.68)); }
         else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
         Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
       });

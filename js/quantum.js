@@ -1009,3 +1009,4 @@ const KINDS = {
   uncert: uncertKind, wavefn: wavefnKind,
 };
 for (const k of Object.values(KINDS)) if (!k.press) k.press = () => false;
+export { panel, label, chips };

@@ -214,7 +214,7 @@ export class Topics {
     const texts = this.N.objects.filter((o) => o.type === 'text' && o.text && !o.link).map((o) => o.text)
       .concat(this.N.objects.filter((o) => o.type === 'stroke' && o.hw && o.hw.text).map((o) => o.hw.text)); // handwritten words too
     // lines that already became a graph, solid or simulation only give named topics, not key terms
-    const linked = this.N.objects.filter((o) => o.type === 'text' && o.text && o.link).map((o) => o.text);
+    const linked = this.N.objects.filter((o) => o.type === 'text' && o.text && o.link && !o.link.chem).map((o) => o.text);
     const cands = extractCandidates(texts).concat(extractCandidates(linked).filter((c) => c.mode !== 'term'));
     const wanted = [];
     for (const c of cands) {

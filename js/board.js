@@ -12,6 +12,7 @@ import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
 import { readWords } from './handwriting.js';
 import { MathKeys } from './mathkeys.js';
 import { drawQuantum, quantumPress, quantumDrag, quantumRelease } from './quantum.js';
+import { drawChem, chemPress, chemDrag, chemRelease, chemNote, prettyChemLine, chemCoefAt } from './chem.js';
 import { parseLine, numbersIn, hitTerm, dropSlots, applyMove, checkStep, drawBalance } from './algebra.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
@@ -109,7 +110,7 @@ export class Board {
       // math keyboard
       const kb = document.createElement('button');
       kb.className = 'mk-toggle';
-      kb.title = 'Math keyboard: numbers, operators, Greek letters and quantum symbols';
+      kb.title = 'Math keyboard: numbers, operators, Greek letters, chemistry and quantum symbols';
       kb.textContent = '∑ Keys';
       el.querySelector('.board-head').appendChild(kb);
       this._mkBtn = kb;
@@ -400,7 +401,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum') || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
+    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem') || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -431,6 +432,7 @@ export class Board {
       case 'tag': return this.drawTag(o);
       case 'balance': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawBalance(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'quantum': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawQuantum(this.ctx, o, x, y, w, h, performance.now()); return; }
+      case 'chem': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawChem(this.ctx, o, x, y, w, h, performance.now()); return; }
     }
   }
   drawStroke(o) {
@@ -651,7 +653,7 @@ export class Board {
         const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
         return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
       }
-      case 'graph': case 'quantum': case 'balance': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'graph': case 'quantum': case 'chem': case 'balance': return box(o.x, o.y, o.x + o.w, o.y + o.h);
       case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
       case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
       case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }
@@ -733,7 +735,7 @@ export class Board {
       return;
     }
     if (interactive && this.tool !== 'eraser') {
-      const hit = this.hitObject(wx, wy, ['graph', 'solid', 'tag', 'text', 'quantum', 'balance']);
+      const hit = this.hitObject(wx, wy, ['graph', 'solid', 'tag', 'text', 'quantum', 'chem', 'balance']);
       if (hit) return this.startInteract(hit, X, Y, wx, wy, e);
     }
     if (this.tool === 'eraser') {
@@ -1066,6 +1068,7 @@ export class Board {
       }
       this.lastText = txt ? o : this.lastText;
       if (changedText) { delete o.note; delete o.noteOk; }
+      if (changedText && txt && this.role === 'notes') o.text = prettyChemLine(o.text);
       if (changedText && txt) this.stepCheck(o, isNew);
       if (changedText && this.role === 'notes') this.app.follow.onText(o, this, !txt);
       this.changed();
@@ -1645,9 +1648,9 @@ export class Board {
     this.inter = { o, X0: X, Y0: Y, moved: false, kind: null, saved: false };
     if (o.type === 'text') { const mh = this.mathHitAt(o, wx, wy); if (mh) { this.inter.kind = 'mathgrab'; this.inter.mh = mh; this.dirty(); return; } }
     if (o.type === 'tag' || o.type === 'text') { this.inter.kind = 'click'; return; }
-    if (o.type === 'quantum') {
+    if (o.type === 'quantum' || o.type === 'chem') {
       const [sx, sy, sw, sh] = this.screenRect(o);
-      const r = quantumPress(o, X - sx, Y - sy, sw, sh);
+      const r = (o.type === 'chem' ? chemPress : quantumPress)(o, X - sx, Y - sy, sw, sh);
       this.inter.kind = r === 'drag' ? 'qdrag' : r ? 'qdone' : 'move';
       this.dirty();
       return;
@@ -1739,7 +1742,7 @@ export class Board {
         break;
       }
       case 'move': o.x += dx / this.view.s; o.y += dy / this.view.s; break;
-      case 'qdrag': { const [sx, sy, sw, sh] = this.screenRect(o); quantumDrag(o, X - sx, Y - sy, sw, sh); break; }
+      case 'qdrag': { const [sx, sy, sw, sh] = this.screenRect(o); (o.type === 'chem' ? chemDrag : quantumDrag)(o, X - sx, Y - sy, sw, sh); break; }
       case 'gpan': {
         const ppu = ppuOf(o, o.w) * this.view.s;
         o.view.cx -= dx / ppu; o.view.cy += dy / ppu;
@@ -1755,7 +1758,7 @@ export class Board {
     this.inter = null;
     if (!it) return;
     if (it.kind === 'mathgrab') return this.endMath(it);
-    if (it.kind === 'qdrag') quantumRelease(it.o);
+    if (it.kind === 'qdrag') (it.o.type === 'chem' ? chemRelease : quantumRelease)(it.o);
     if (it.kind === 'click' && !it.moved) {
       if (it.o.type === 'tag') this.editTag(it.o);
       else if (it.o.type === 'text') this.editText(it.o);
@@ -1823,6 +1826,8 @@ export class Board {
     if (wy < o.y - o.size * 0.1 || wy > o.y + o.size * 1.3) return null;
     const idx = this.mathIndexAt(o, wx);
     if (idx < 0 || idx >= o.text.length) return null;
+    const ch = chemCoefAt(o.text, idx);
+    if (ch) return { idx, num: ch, P: null, grab: null, chem: true };
     const P = parseLine(o.text);
     if (!P && !/[=<>≤≥^*/×÷|⟩]|\d\s*[+−-]\s*\d/.test(o.text)) return null; // prose that merely contains a number
     const num = numbersIn(o.text).find((n) => idx >= n.start && idx < n.end) || null;
@@ -1847,6 +1852,17 @@ export class Board {
         it.text0 = o.text;
         delete o.note;
       }
+    }
+    if (it.mode === 'scrub' && mh.chem) {
+      // a coefficient in a reaction: whole numbers from 1 up (1 is written as nothing)
+      const n = mh.num, t0 = it.text0;
+      const v = Math.max(1, Math.min(99, n.v + Math.round(-dy / 9)));
+      const s = v > 1 ? String(v) : '';
+      o.text = t0.slice(0, n.start) + s + t0.slice(n.end);
+      it.badge = { v, start: n.start, end: n.he - (n.end - n.start) + s.length };
+      if (this.role === 'notes') this.app.follow.liveText(o);
+      this.dirty();
+      return;
     }
     if (it.mode === 'scrub') {
       const n = mh.num, t0 = it.text0;
@@ -1938,6 +1954,10 @@ export class Board {
   // a line typed under an equation is checked against it, and lined up on its "="
   stepCheck(o, align) {
     if (o.type !== 'text' || !o.text || o.text.includes('\n')) return;
+    if (this.role === 'notes') {
+      const c = chemNote(o.text);
+      if (c) { o.note = c.note; o.noteOk = c.ok; return; }
+    }
     const Q = parseLine(o.text);
     if (!Q) return;
     const prev = this.objects.filter((x) => x !== o && x.type === 'text' && x.text && !x.text.includes('\n') && x.y < o.y - o.size * 0.3 && x.y > o.y - o.size * 4.5 && parseLine(x.text))
@@ -1968,7 +1988,7 @@ export class Board {
       return;
     }
     if (!mh.grab) {
-      if (mh.num) box(mh.num.start, mh.num.end, 'rgba(74,163,255,0.8)');
+      if (mh.num) box(mh.num.hs ?? mh.num.start, mh.num.he ?? mh.num.end, 'rgba(74,163,255,0.8)');
       return;
     }
     const g = mh.grab, P = mh.P;

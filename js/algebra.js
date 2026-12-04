@@ -8,6 +8,8 @@
 // steps typed by hand are checked: "−3 on both sides ✓" or "✗ doesn't follow".
 // Single-unknown equations also get a balance scale on the playground.
 
+import { isChemLine } from './chem.js';
+
 // ---------- exact fractions ----------
 const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a || 1; };
 export function F(n, d = 1) {
@@ -97,7 +99,7 @@ function normVars(s) {
 
 // equation line → { sides: [terms, terms], eq: index of "=", dec } or null
 export function parseLine(text) {
-  if (!text || text.includes('\n')) return null;
+  if (!text || text.includes('\n') || isChemLine(text)) return null;
   const t = text.replace(MINUS, '-');
   const eqs = [...t.matchAll(/=/g)];
   if (eqs.length !== 1 || /[<>≤≥]/.test(t)) return null;
