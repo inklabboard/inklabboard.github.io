@@ -8,6 +8,7 @@
 // balanced exactly (rational null space, charge included), shapes come from VSEPR, and
 // structures of named molecules come from SMILES relaxed into 3D.
 
+import { phase, holdMath, skipIntro, revealCaption } from './reveal.js';
 import { uid } from './util.js';
 import { panel, label, chips } from './quantum.js';
 
@@ -1531,6 +1532,9 @@ const reactionKind = {
 };
 
 const KINDS = { molecule: moleculeKind, atom: atomKind, reaction: reactionKind };
+reactionKind.watch = () => 'Watch the atoms regroup…';
+moleculeKind.watch = () => 'Watch its shape as it turns…';
+atomKind.watch = () => 'Watch the electrons in their shells…';
 
 export function drawChem(ctx, o, x, y, w, h, now) {
   const dt = Math.min(0.05, o._last ? (now - o._last) / 1000 : 0.016);
@@ -1550,15 +1554,20 @@ export function drawChem(ctx, o, x, y, w, h, now) {
   const area = { x: x + 14, y: y + 40, w: w - 28, h: h - 40 - 46 };
   ctx.save();
   ctx.beginPath(); ctx.rect(x + 2, y + 30, w - 4, h - 70); ctx.clip();
-  fn.draw(ctx, o, S, area, now / 1000, dt);
+  const ph = phase(o, now);
+  o._ph = ph;
+  const undo = holdMath(ctx, ph.math);
+  try { fn.draw(ctx, o, S, area, now / 1000, dt); } finally { undo(); }
   ctx.restore();
   ctx.globalAlpha = grow;
   chips(ctx, o, fn.chips(o, S), x + 10, y + h - 36, w - 20);
+  revealCaption(ctx, ph, x, y, w, fn.watch ? fn.watch(o, S) : null);
   ctx.restore();
 }
 export function chemPress(o, lx, ly, w, h) {
   const S = o._sim;
   if (!S) return false;
+  skipIntro(o); // a tap while watching brings the math in now
   for (const c of o._chips || []) {
     if (lx >= c.x && lx <= c.x + c.w && ly >= c.y && ly <= c.y + c.h) { KINDS[o.kind].act(o, S, c.act); return 'chip'; }
   }

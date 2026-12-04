@@ -11,6 +11,7 @@
 import { parseExpr, compile, fmtNum } from './mathparse.js';
 import { uid } from './util.js';
 import { findElectro, ELECTRO_KINDS } from './electro.js';
+import { phase, holdMath, skipIntro, revealCaption } from './reveal.js';
 
 const TAU = Math.PI * 2;
 const C = { re: '#5fb6ff', im: '#ff7ac6', prob: '#ffd23f', pot: '#8fa1ae', level: '#3ddc97', text: '#e9eef2', muted: '#94a2ad' };
@@ -205,8 +206,12 @@ export function drawQuantum(ctx, o, x, y, w, h, now) {
   const fn = KINDS[o.kind];
   if (fn) {
     if (!o._sim) o._sim = fn.init(o);
-    fn.draw(ctx, o, o._sim, area, now / 1000, dt);
+    const ph = phase(o, now);
+    o._ph = ph;
+    const undo = holdMath(ctx, ph.math);
+    try { fn.draw(ctx, o, o._sim, area, now / 1000, dt); } finally { undo(); }
     chips(ctx, o, fn.chips(o, o._sim), x + 10, y + h - 36, w - 20);
+    revealCaption(ctx, ph, x, y, w, fn.watch ? fn.watch(o, o._sim) : WATCH_TXT[o.kind]);
   }
   ctx.restore();
 }
@@ -215,6 +220,7 @@ export function drawQuantum(ctx, o, x, y, w, h, now) {
 export function quantumPress(o, lx, ly, w, h) {
   const S = o._sim;
   if (!S) return false;
+  skipIntro(o); // a tap while watching brings the math in now
   for (const c of o._chips || []) {
     if (lx >= c.x && lx <= c.x + c.w && ly >= c.y && ly <= c.y + c.h) { KINDS[o.kind].act(o, S, c.act); return 'chip'; }
   }
@@ -1007,6 +1013,13 @@ const wavefnKind = {
   act(o, S, a) { if (a === 'all') { S.a = 0; S.b = 1; } if (a === 'mid') { S.a = 0.25; S.b = 0.75; } },
 };
 
+// what to look at while the panel plays, before its math appears
+const WATCH_TXT = {
+  box: 'Watch the wave in the box…', osc: 'Watch the wave in the well…', packet: 'Watch the packet move and spread…',
+  tunnel: 'Watch the packet hit the wall…', slit: 'Watch where the electrons land…', qubit: 'Watch the state on the sphere…',
+  entangle: 'Watch the two particles…', orbital: 'Watch where the electron can be…', levels: 'Watch the electron jump…',
+  uncert: 'Watch one spread squeeze the other…', wavefn: 'Watch the wave…',
+};
 const KINDS = {
   box: stationary(false), osc: stationary(true), packet: packetKind, tunnel: packetKind,
   slit: slitKind, qubit: qubitKind, entangle: entKind, orbital: orbitalKind, levels: levelsKind,

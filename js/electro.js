@@ -315,6 +315,71 @@ function niceLen(m) {
   return [n, n >= 1 ? `${+n.toPrecision(3)} m` : n >= 0.01 ? `${+(n * 100).toPrecision(3)} cm` : `${+(n * 1000).toPrecision(3)} mm`];
 }
 
+// watching: the charges are let go and move under their Coulomb forces (scaled so the motion
+// shows in a few seconds), and little + test charges stream along the field; then everything
+// glides back to where it was written and the numbers appear
+function efieldIntro(S, A, g, ph, dt) {
+  if (ph.intro && !S.drag) {
+    if (!S.intro) {
+      const F = netForces(S.ch).map(([x, y]) => Math.hypot(x, y));
+      S.intro = { home: S.ch.map((c) => ({ ...c })), v: S.ch.map(() => [0, 0]), F0: Math.max(...F, 0), stop: false, back: 0 };
+      S.dust = [];
+    }
+    const I = S.intro;
+    if (S.ch.length >= 2 && I.F0 > 0 && !I.stop) {
+      const F = netForces(S.ch), A0 = 0.05 * S.Wm;
+      S.ch.forEach((c, i) => {
+        I.v[i][0] += (F[i][0] / I.F0) * A0 * dt; I.v[i][1] += (F[i][1] / I.F0) * A0 * dt;
+        c.x += I.v[i][0] * dt; c.y += I.v[i][1] * dt;
+        const hw = A.w / 2 / g.ppm * 0.92, hh = A.h / 2 / g.ppm * 0.85;
+        if (Math.abs(c.x) > hw || Math.abs(c.y) > hh) I.stop = true;
+      });
+      for (let i = 0; i < S.ch.length; i++) for (let j = i + 1; j < S.ch.length; j++) {
+        const a = S.ch[i], b = S.ch[j];
+        if (Math.hypot(a.x - b.x, a.y - b.y) * g.ppm < (radius(S, a) + radius(S, b)) * 1.05) I.stop = true;
+      }
+    }
+    // test charges
+    const pos = S.ch.filter((c) => c.q > 0);
+    while (S.dust.length < 36) {
+      let x, y;
+      if (pos.length) { const c = pos[Math.floor(Math.random() * pos.length)], a = Math.random() * TAU, r = (radius(S, c) + 3) / g.ppm; x = c.x + Math.cos(a) * r; y = c.y + Math.sin(a) * r; }
+      else { const a = Math.random() * TAU; x = Math.cos(a) * S.Wm * 0.48; y = Math.sin(a) * (A.h / g.ppm) * 0.45; }
+      S.dust.push({ x, y, age: Math.random() * 0.5, trail: [] });
+    }
+  } else if (S.intro) {
+    // glide back home
+    const I = S.intro;
+    I.back = Math.min(1, I.back + dt / 0.6);
+    const e = 1 - Math.pow(1 - I.back, 3);
+    S.ch.forEach((c, i) => { const h = I.home[i]; if (!h) return; c.x += (h.x - c.x) * e; c.y += (h.y - c.y) * e; });
+    if (I.back >= 1) { S.ch = I.home.map((c) => ({ ...c })); S.intro = null; }
+  }
+  if (S.dust && S.dust.length) {
+    const sp = 110 / g.ppm;
+    S.dust = S.dust.filter((d) => {
+      const [ex, ey] = fieldAt(S.ch, d.x, d.y), m = Math.hypot(ex, ey);
+      if (!m) return false;
+      d.trail.push([d.x, d.y]); if (d.trail.length > 7) d.trail.shift();
+      d.x += (ex / m) * sp * dt; d.y += (ey / m) * sp * dt; d.age += dt;
+      const [X, Y] = toL(g, d.x, d.y);
+      if (X < -5 || X > A.w + 5 || Y < -5 || Y > A.h + 5 || d.age > 5) return false;
+      return !S.ch.some((c) => c.q < 0 && Math.hypot(d.x - c.x, d.y - c.y) * g.ppm < radius(S, c));
+    });
+    if (!S.intro) S.dust = S.dust.filter((d) => d.age < 5 && Math.random() > 0.04); // fade out after
+  }
+}
+function drawDust(ctx, S, g) {
+  if (!S.dust) return;
+  for (const d of S.dust) {
+    const pts = [...d.trail, [d.x, d.y]].map(([x, y]) => toL(g, x, y));
+    ctx.strokeStyle = 'rgba(255,210,63,0.35)'; ctx.lineWidth = 2; ctx.beginPath();
+    pts.forEach(([X, Y], i) => (i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y))); ctx.stroke(); ctx.lineWidth = 1;
+    const [X, Y] = pts[pts.length - 1];
+    ctx.fillStyle = COL.probe; ctx.beginPath(); ctx.arc(X, Y, 2.6, 0, TAU); ctx.fill();
+  }
+}
+
 const efieldKind = {
   init(o) {
     const p = o.p;
@@ -322,8 +387,10 @@ const efieldKind = {
     return { ch: p.charges.map((c) => ({ ...c })), unit: p.unit || 1e-6, Wm: p.Wm || 0.7, lines: p.lines !== false, pot: p.pot !== false, sel: -1, probe: null, drag: null, cache: null };
   },
   save(o, S) { o.p.charges = S.ch.map((c) => ({ x: c.x, y: c.y, q: c.q })); o.p.lines = S.lines; o.p.pot = S.pot; },
-  draw(ctx, o, S, A) {
-    const g = geo(S, A);
+  watch(o, S) { return S.ch.length >= 2 ? 'Watch how the charges push and pull…' : 'Watch where a small + test charge goes…'; },
+  draw(ctx, o, S, A, t, dt) {
+    const g = geo(S, A), ph = o._ph || { intro: false, math: 1 };
+    efieldIntro(S, A, g, ph, dt || 0.016);
     const key = JSON.stringify([S.ch, A.w, A.h, S.Wm, S.lines, S.pot]);
     if (!S.cache || S.cache.key !== key) S.cache = { key, ...buildField(S, A) };
     const F = S.cache;
@@ -380,6 +447,7 @@ const efieldKind = {
       ctx.fillStyle = 'rgba(12,17,22,0.75)'; ctx.beginPath(); ctx.roundRect(X - tw / 2, Y + r + 4, tw, 15, 7); ctx.fill();
       label(ctx, qt, X, Y + r + 15, 11, col, '700', 'center');
     });
+    drawDust(ctx, S, g);
     // probe
     let info = [];
     if (S.probe) {
@@ -406,7 +474,7 @@ const efieldKind = {
       info.push(['Green arrows: the net Coulomb force on each charge (superposition)', COL.force]);
     }
     if (!info.length) info.push([S.ch.length ? 'Drag a charge · tap a charge to change it · tap empty space to probe E and V' : 'Add a charge with the buttons below', COL.muted]);
-    infoBox(ctx, info, 6, 6);
+    if (ph.math > 0) { ctx.save(); ctx.globalAlpha *= ph.math; infoBox(ctx, info, 6, 6); ctx.restore(); }
     // scale bar
     const [n, txt] = niceLen(S.Wm / 5), bw = n * g.ppm;
     ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
@@ -417,6 +485,7 @@ const efieldKind = {
   },
   press(o, S, lx, ly, A) {
     const g = geo(S, A);
+    if (S.intro) { S.ch = S.intro.home.map((c) => ({ ...c })); S.intro = null; S.dust = []; }
     for (let i = S.ch.length - 1; i >= 0; i--) {
       const [X, Y] = toL(g, S.ch[i].x, S.ch[i].y);
       if (Math.hypot(lx - X, ly - Y) < radius(S, S.ch[i]) + 5) { S.drag = { k: 'c', i, x0: lx, y0: ly, moved: false, out: false }; return 'drag'; }
@@ -477,6 +546,7 @@ const efieldKind = {
 
 // ---------- 2. a dipole in a uniform field ----------
 const dipoleKind = {
+  watch() { return 'Watch the dipole in the field…'; },
   init(o) {
     return { th: ((o.p.theta ?? 60) * Math.PI) / 180, w: 0, hand: false, on: o.p.on !== false, E: o.p.E || 1e5, q: 1e-6, a: 0.01 };
   },
@@ -591,12 +661,18 @@ const GAUSS = {
   sheet: { name: 'Infinite sheet σ', E: (S) => S.sig / (2 * EPS0), qenc: (S) => S.sig * S.cap, law: () => 'Pillbox: 2EA = σA/ε₀, so E = σ/(2ε₀), the same at any distance' },
 };
 const gaussKind = {
+  watch() { return 'Watch E as the surface grows…'; },
   init(o) { return { src: o.p.src || 'point', r: o.p.r || 0.14, Q: 2e-9, R: 0.08, lam: 1e-9, sig: 1e-9, len: 0.2, cap: 0.01, max: 0.3 }; },
   draw(ctx, o, S, A) {
-    const G = GAUSS[S.src];
+    const G = GAUSS[S.src], ph = o._ph || { intro: false, t: 99 };
+    let rr = S.r;
+    if (ph.intro) { // sweep out from the centre, then settle where it was
+      const u = ph.t / 4.5, ease = (k) => 0.5 - 0.5 * Math.cos(Math.PI * clamp(k, 0, 1));
+      rr = u < 0.75 ? 0.015 + (S.max * 0.93 - 0.015) * ease(u / 0.75) : S.max * 0.93 + (S.r - S.max * 0.93) * ease((u - 0.75) / 0.25);
+    }
     const side = Math.min(A.h - 26, A.w * 0.5), sx = A.x, sy = A.y + 22, cx = sx + side / 2, cy = sy + side / 2, ppm = side / 2 / S.max;
     S._side = side;
-    const R = S.R * ppm, r = S.r * ppm, E = G.E(S, S.r);
+    const R = S.R * ppm, r = rr * ppm, E = G.E(S, rr);
     ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.strokeRect(sx, sy, side, side);
     ctx.save(); ctx.beginPath(); ctx.rect(sx, sy, side, side); ctx.clip();
     // the charge
@@ -647,14 +723,14 @@ const gaussKind = {
     label(ctx, G.name, sx, A.y + 12, 12, COL.muted, '600');
     // E(r) graph
     const gx = sx + side + 22, gw = A.w - side - 30, gyy = A.y + 118, gh = A.y + A.h - gyy - 18;
-    const qenc = G.qenc(S, S.r), flux = qenc / EPS0;
+    const qenc = G.qenc(S, rr), flux = qenc / EPS0;
     const dist = S.src === 'sheet' || S.src === 'wire' ? 'distance' : 'r';
     const info = [
-      [`${dist} = ${sci(S.r * 100, 'cm')}`, COL.surf],
+      [`${dist} = ${sci(rr * 100, 'cm')}`, COL.surf],
       [`q_enc = ${si(qenc, 'C')}`, COL.pos],
       [`Φ = q_enc/ε₀ = ${sci(flux, 'N·m²/C')}`, COL.text],
       [`E = ${sci(E, 'N/C')}`, COL.probe],
-      [G.law(S, S.r), COL.muted],
+      [G.law(S, rr), COL.muted],
       ['Drag the purple surface (or along the graph)', COL.muted],
     ];
     info.forEach(([s, c], i) => label(ctx, s, gx, A.y + 14 + i * 17, i >= 4 ? 11 : 12, c, i >= 4 ? '' : '600'));
@@ -675,7 +751,7 @@ const gaussKind = {
         started ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); started = true;
       }
       ctx.stroke(); ctx.lineWidth = 1; ctx.restore();
-      const X = gx + (S.r / S.max) * gw, Y = gyy + gh - Math.min(E / ymax, 1.05) * gh;
+      const X = gx + (rr / S.max) * gw, Y = gyy + gh - Math.min(E / ymax, 1.05) * gh;
       ctx.fillStyle = COL.surf; ctx.beginPath(); ctx.arc(X, Y, 5, 0, TAU); ctx.fill();
       label(ctx, 'E', gx + 4, gyy + 12, 11, COL.probe, '700');
       label(ctx, dist, gx + gw, gyy + gh + 13, 11, COL.muted, '', 'right');
@@ -703,6 +779,7 @@ const gaussKind = {
 
 // ---------- 4. parallel-plate capacitor ----------
 const capKind = {
+  watch(o, S) { return S.bat ? 'Watch the plates charge up…' : 'Watch the field between the plates…'; },
   init(o) { const p = o.p; return { A: p.A || 0.01, d: p.d || 0.002, k: p.k || 1, V0: p.V || 12, bat: p.bat !== false, Q: p.Q || null, drag: null }; },
   calc(S) {
     const C = (S.k * EPS0 * S.A) / S.d;
@@ -717,7 +794,9 @@ const capKind = {
     return { sw, xl: mid - gap / 2, xr: mid + gap / 2, top: cy - hp / 2, bot: cy + hp / 2, cy };
   },
   draw(ctx, o, S, A) {
-    const { C, Q, V } = this.calc(S), E = V / S.d, U = 0.5 * Q * V;
+    const ph = o._ph || { intro: false, t: 99 };
+    const fill = ph.intro ? 1 - Math.pow(1 - clamp(ph.t / 3.6, 0, 1), 2) : 1; // charging, while watching
+    const c0 = this.calc(S), C = c0.C, Q = c0.Q * fill, V = c0.V * fill, E = V / S.d, U = 0.5 * Q * V;
     const Lr = this.layout(S, A), X = (x) => A.x + x, Y = (y) => A.y + y;
     // dielectric slab
     if (S.k > 1) {
