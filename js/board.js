@@ -20,6 +20,25 @@ import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, 
 import { anim, easeOut } from './util.js';
 import { toolkit } from './tools.js';
 import { drawFractions } from './fraction.js';
+
+// ---- the tools a person uses and pins, kept on this device ----
+const TOOL_MEM = 'inklab.toolmem';
+const toolKey = (catId, t) => catId + '|' + t.label;
+function toolMem() {
+  try { const m = JSON.parse(localStorage.getItem(TOOL_MEM)); if (m && m.uses && m.pins) return m; } catch { /* fresh start */ }
+  return { uses: {}, pins: [] };
+}
+function saveToolMem(m) { try { localStorage.setItem(TOOL_MEM, JSON.stringify(m)); } catch { /* private mode */ } }
+// pinned first, then the most used (recent uses count more)
+function myTools(kit) {
+  const m = toolMem(), now = Date.now(), all = new Map();
+  for (const c of kit) for (const t of c.items) all.set(toolKey(c.id, t), { ...t, cat: c });
+  const pins = m.pins.map((k) => all.get(k)).filter(Boolean);
+  const score = ([n, last]) => n * (1 + 2 * Math.exp(-(now - last) / 6048e5));
+  const used = Object.entries(m.uses).filter(([k]) => all.has(k) && !m.pins.includes(k))
+    .sort((a, b) => score(b[1]) - score(a[1])).slice(0, Math.max(0, 12 - pins.length)).map(([k]) => all.get(k));
+  return [...pins, ...used];
+}
 import { fmtNum } from './mathparse.js';
 
 export const COLORS = ['#ffffff', '#ff5a5f', '#ffd23f', '#3ddc97', '#4aa3ff', '#c08bff', '#ff9f43', '#111111'];
@@ -2888,9 +2907,10 @@ export class Board {
     if (!r.classList.contains('hidden') && !sub) return this.closeRadial();
     // the toolkit's kinds on the wheel; each opens its card of tools
     const kit = toolkit();
-    const items = [...kit.map((c) => ({ id: 'cat:' + c.id, label: c.icon + ' ' + c.label, zh: c.zh })), { id: 'search', label: '🔍 Search', zh: `${kit.reduce((n, c) => n + c.items.length, 0)} tools` }];
+    const mine = myTools(kit);
+    const items = [...(mine.length ? [{ id: 'cat:mine', label: '★ Mine', zh: '我的' }] : []), ...kit.map((c) => ({ id: 'cat:' + c.id, label: c.icon + ' ' + c.label, zh: c.zh })), { id: 'search', label: '🔍 Search', zh: `${kit.reduce((n, c) => n + c.items.length, 0)} tools` }];
     const ob = this.orb.getBoundingClientRect(), eb = this.el.getBoundingClientRect();
-    const n = items.length, R = 150, m = 40;
+    const n = items.length, R = n > 12 ? 162 : 150, m = 40;
     // too small a board for the wheel: straight to the card
     // (clear of the header, the colour bar on the right and the toolbar along the bottom)
     const top = 52, right = 58, bottom = 78;
@@ -2920,7 +2940,11 @@ export class Board {
   }
   // a card of tools: one kind, or all of them to search through
   openToolCard(cat) {
-    const kit = toolkit();
+    const kit0 = toolkit();
+    // "Mine": pinned and most used tools, as their own tab when there are any
+    const mineItems = myTools(kit0);
+    const kit = mineItems.length ? [{ id: 'mine', icon: '★', label: 'Mine', zh: '我的', items: mineItems }, ...kit0] : kit0;
+    if (cat === 'mine' && !mineItems.length) cat = null;
     const r = this.radial;
     r.innerHTML = '';
     const card = document.createElement('div');
@@ -2945,21 +2969,40 @@ export class Board {
         const b = document.createElement('button');
         b.className = 'tc-item';
         b.title = t.hint || t.label;
-        b.innerHTML = (t.swatch ? `<i class="tc-sw" style="--c:${t.swatch}"></i>` : '') + `<span>${escapeHtml(t.label)}</span>${t.zh ? `<small>${escapeHtml(t.zh)}</small>` : ''}`;
+        const cid = t.cat ? t.cat.id : curCat;
+        const key = toolKey(cid, t), pinned = toolMem().pins.includes(key);
+        b.innerHTML = (t.swatch ? `<i class="tc-sw" style="--c:${t.swatch}"></i>` : '') + `<span>${escapeHtml(t.label)}</span>${t.zh ? `<small>${escapeHtml(t.zh)}</small>` : ''}`
+          + `<b class="tc-pin${pinned ? ' on' : ''}" role="button" title="${pinned ? 'Unpin' : 'Pin to ★ Mine'}">${pinned ? '★' : '☆'}</b>`;
         b.onclick = (e) => {
           e.stopPropagation();
+          if (e.target.closest('.tc-pin')) {
+            const m = toolMem();
+            m.pins = m.pins.includes(key) ? m.pins.filter((k) => k !== key) : [...m.pins, key];
+            saveToolMem(m);
+            const pin = b.querySelector('.tc-pin'), on = m.pins.includes(key);
+            pin.classList.toggle('on', on); pin.textContent = on ? '★' : '☆'; pin.title = on ? 'Unpin' : 'Pin to ★ Mine';
+            return;
+          }
+          const m = toolMem(), u = m.uses[key] || [0, 0];
+          m.uses[key] = [u[0] + 1, Date.now()];
+          saveToolMem(m);
           this.closeRadial();
           try { t.run(this.app, this); } catch (err) { this.toast(`That tool couldn't run here: ${escapeHtml(err.message || String(err))}`, 4000); }
         };
         grid.appendChild(b);
       }
     };
+    let curCat = null;
     const pick = (id) => {
       const c = kit.find((k) => k.id === id) || kit[0];
+      curCat = c.id;
       card.querySelectorAll('.tc-tab').forEach((t) => t.classList.toggle('on', t.dataset.cat === c.id));
-      show(c.items, `${c.icon} ${c.label} ${c.zh} · ${c.items.length}`);
+      show(c.items, c.id === 'mine' ? '★ Mine 我的 · pinned and most used' : `${c.icon} ${c.label} ${c.zh} · ${c.items.length}`);
     };
-    const all = kit.flatMap((c) => c.items.map((t) => ({ ...t, cat: c })));
+    // every tool once, the ones used most first
+    const uses = toolMem().uses;
+    const all = kit0.flatMap((c) => c.items.map((t) => ({ ...t, cat: c })))
+      .map((t, i) => ({ t, i, n: (uses[toolKey(t.cat.id, t)] || [0])[0] })).sort((a, b) => b.n - a.n || a.i - b.i).map((x) => x.t);
     const search = () => {
       const s = q.value.trim().toLowerCase();
       if (!s) return pick(card.querySelector('.tc-tab.on')?.dataset.cat || cat || kit[0].id);
