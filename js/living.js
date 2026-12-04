@@ -11,6 +11,7 @@
 // Physics: Matter.js 0.20 (MIT), loaded from vendor/matter.min.js as window.Matter.
 
 import { bbox, dist, rdp, pointSegDist, easeOut } from './util.js';
+import { drawDoodle, DOODLE_BODY } from './doodles.js';
 
 const GRAVITY = { earth: 1, moon: 0.165, space: 0 };
 const GRAVITY_LABEL = { earth: '🌍 Earth', moon: '🌙 Moon', space: '🚀 Space' };
@@ -93,7 +94,22 @@ export class Living {
 
   // ---------- which notes strokes are alive ----------
   eligible() {
-    return this.N.objects.filter((o) => o.type === 'stroke' && o.living && o.living !== 'head');
+    return this.N.objects.filter((o) => o.type === 'stroke' && o.living && o.living !== 'head' && o.living !== 'doodle');
+  }
+  // doodles are whole drawings: one living thing per group of strokes
+  doodleGroups() {
+    const g = new Map();
+    for (const o of this.N.objects) if (o.type === 'stroke' && o.living === 'doodle') {
+      const k = 'd:' + (o.grp || o.id);
+      if (!g.has(k)) g.set(k, []);
+      g.get(k).push(o);
+    }
+    for (const [k, list] of g) if (!list.some((x) => x.doodle)) g.delete(k);
+    return g;
+  }
+  doodleKey(list) {
+    const lead = list.find((x) => x.doodle);
+    return lead.doodle.kind + '#' + list.map((x) => this.keyOf(x)).sort().join('/');
   }
   keyOf(s) {
     const a = s.pts[0], z = s.pts[s.pts.length - 1];
@@ -108,8 +124,14 @@ export class Living {
     const { Composite } = this.M;
     const live = this.eligible();
     const byId = new Map(live.map((s) => [s.id, s]));
+    const dg = this.doodleGroups();
     let changed = false;
     for (const [id, e] of this.entries) {
+      if (e.kind === 'doodle') {
+        const list = dg.get(id);
+        if (!list || this.doodleKey(list) !== e.key) { this.removeEntry(id); changed = true; }
+        continue;
+      }
       const s = byId.get(id);
       if (!s || this.keyOf(s) !== e.key) { this.removeEntry(id); changed = true; }
     }
@@ -117,6 +139,16 @@ export class Living {
     const map = this.mapper();
     const now = performance.now();
     const made = [];
+    for (const [id, list] of dg) {
+      if (this.entries.has(id)) continue;
+      const e = this.buildDoodle(id, list, map);
+      if (!e) continue;
+      e.born = now;
+      this.entries.set(id, e);
+      if (e.body) Composite.add(this.engine.world, e.body);
+      changed = true;
+      if (e.body) this.hold(e, now);
+    }
     for (const s of fresh) {
       const e = this.build(s, map);
       if (!e) continue;
@@ -128,7 +160,7 @@ export class Living {
     if (made.length) {
       changed = true;
       for (const e of this.entries.values()) if (e.body && !e.static && !e.node && now - e.born < HOLD_MS * 2) this.hold(e, now);
-      this.connect(made.filter((e) => e.body));
+      this.connect(made.filter((e) => e.body && e.kind !== 'doodle'));
     }
     if (changed) this.classify();
     this.P.dirty();
@@ -206,6 +238,60 @@ export class Living {
     return { ...base, kind, body, static: body.isStatic, home: { x: body.position.x, y: body.position.y, a: body.angle } };
   }
 
+  buildDoodle(id, list, map) {
+    const { Bodies, Body } = this.M;
+    const lead = list.find((x) => x.doodle);
+    const dk = lead.doodle.kind;
+    const pts = list.flatMap((x) => x.pts.map(map));
+    const b = bbox(pts);
+    const w = Math.max(20, b.w), h = Math.max(20, b.h);
+    const kind = DOODLE_BODY[dk];
+    let body = null;
+    const opt = { friction: 0.6, frictionAir: 0.01, restitution: 0.1, density: 0.0015 };
+    if (kind === 'walker') {
+      body = Bodies.rectangle(b.cx, b.cy, Math.max(10, h * 0.22), h, { ...opt, friction: 0.05, frictionStatic: 0 });
+      Body.setInertia(body, Infinity);
+      body.sleepThreshold = Infinity;
+    } else if (kind === 'ball') {
+      body = Bodies.circle(b.cx, b.cy, Math.min(w, h) / 2, { ...opt, restitution: 0.75, friction: 0.3 });
+    } else if (kind === 'block') {
+      body = Bodies.rectangle(b.cx, b.cy, w * (dk === 'house' ? 0.8 : dk === 'tree' ? 0.4 : 0.3), h, opt);
+      Body.setInertia(body, Infinity);
+    }
+    if (body) body.label = 'doodle';
+    return {
+      kind: 'doodle', dk, key: this.doodleKey(list), color: '#ffffff', cons: [], strokeId: lead.id, body,
+      static: !body, w, h, x: b.cx, y: b.cy, src: bbox(list.flatMap((x) => x.pts)),
+      home: body ? { x: body.position.x, y: body.position.y, a: 0 } : { x: b.cx, y: b.cy, a: 0 },
+      st: { dir: Math.random() < 0.5 ? -1 : 1, phase: 0, walking: false, waving: false, timer: 2 + Math.random() * 3, stuck: 0 },
+    };
+  }
+  // the little person walks, turns at walls, stops now and then to wave
+  liveDoodles(dtMs) {
+    const { Body } = this.M;
+    const bnd = this.bounds();
+    for (const e of this.entries.values()) {
+      if (e.kind !== 'doodle' || !e.body || e.dk !== 'person') continue;
+      const B = e.body, st = e.st;
+      st.grabbed = !!(this.grabbed && this.grabbed.body === B);
+      if (e.held || st.grabbed) { st.walking = false; continue; }
+      const onGround = Math.abs(B.velocity.y) < 0.4;
+      st.timer -= dtMs / 1000;
+      if (st.timer <= 0) {
+        if (st.walking) { st.walking = false; st.waving = Math.random() < 0.6; st.timer = 1.2 + Math.random() * 1.5; }
+        else { st.walking = true; st.waving = false; if (Math.random() < 0.35) st.dir *= -1; st.timer = 3 + Math.random() * 4; }
+      }
+      const half = e.h * 0.25;
+      if (B.position.x - half < bnd.x0 + 6) st.dir = 1;
+      if (B.position.x + half > bnd.x1 - 6) st.dir = -1;
+      if (st.walking && onGround) {
+        const speed = Math.max(0.6, e.h * 0.012);
+        if (Math.abs(B.velocity.x) < speed * 0.2) { st.stuck += dtMs; if (st.stuck > 600) { st.dir *= -1; st.stuck = 0; } } else st.stuck = 0;
+        Body.setVelocity(B, { x: st.dir * speed, y: B.velocity.y });
+        st.phase += Math.abs(B.velocity.x) * dtMs * 0.012;
+      }
+    }
+  }
   hold(e, now) {
     if (e.held) { e.holdUntil = now + HOLD_MS; return; }
     if (!e.body || e.body.isStatic) return;
@@ -351,7 +437,7 @@ export class Living {
     if (this.paused) return;
     this.acc += dt;
     let n = 0;
-    while (this.acc >= 1000 / 60 && n < 4) { Engine.update(this.engine, 1000 / 60); this.acc -= 1000 / 60; n++; }
+    while (this.acc >= 1000 / 60 && n < 4) { this.liveDoodles(1000 / 60); Engine.update(this.engine, 1000 / 60); this.acc -= 1000 / 60; n++; }
     if (n === 4) this.acc = 0;
     // trails of launched things
     for (const e of this.bodies()) if (e.trail && !e.body.isSleeping && !e.body.isStatic) {
@@ -365,6 +451,7 @@ export class Living {
     if (this.grabbed || this.ghostFade.size || this.lastGhosts.size) return true;
     if (this.paused) return false;
     if (this.links.length) return true; // flowing diagram arrows
+    for (const e of this.entries.values()) if (e.kind === 'doodle') return true; // suns shine, trees sway
     for (const e of this.bodies()) if (e.held || (!e.body.isStatic && !e.body.isSleeping)) return true;
     return false;
   }
@@ -440,7 +527,22 @@ export class Living {
     }
     // arrows (under the shapes so the heads meet the edges cleanly)
     for (const e of this.entries.values()) if (e.kind === 'arrow') this.drawArrow(ctx, e, now);
+    // doodles: sky things first, then the rest
+    const ds = [...this.entries.values()].filter((e) => e.kind === 'doodle').sort((a, b) => (a.body ? 1 : 0) - (b.body ? 1 : 0));
+    for (const e of ds) {
+      const grow = easeOut((now - e.born) / 500);
+      let x, y;
+      if (e.body) { x = e.body.position.x; y = e.body.position.y; }
+      else { x = e.x + (e.dk === 'cloud' ? Math.sin(now / 4000 + e.x) * 30 : 0); y = e.y + (e.dk === 'heart' || e.dk === 'star' ? Math.sin(now / 900 + e.x) * 4 : 0); }
+      const [X, Y] = P.toScreen(x, y);
+      ctx.save();
+      ctx.globalAlpha = grow;
+      ctx.translate(X, Y); ctx.scale(0.85 + 0.15 * grow, 0.85 + 0.15 * grow); ctx.translate(-X, -Y);
+      drawDoodle(ctx, e.dk, X, Y, e.w * s, e.h * s, now / 1000, e.st);
+      ctx.restore();
+    }
     for (const e of this.bodies()) {
+      if (e.kind === 'doodle') continue;
       const B = e.body;
       const grow = easeOut((now - e.born) / 380);
       ctx.globalAlpha = 0.35 + 0.65 * grow;

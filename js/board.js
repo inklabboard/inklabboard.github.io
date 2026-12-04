@@ -5,6 +5,7 @@
 import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, escapeHtml, rdp, dist, pathLength } from './util.js';
 import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
+import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
@@ -962,7 +963,12 @@ export class Board {
       if (piece.length > 1) pieces.push(piece);
       if (!hit) { out.push(o); continue; }
       changed = true;
-      for (const pc of pieces) out.push({ ...o, id: uid(), pts: pc });
+      for (const pc of pieces) {
+        const n = { ...o, id: uid(), pts: pc };
+        // a cut-up drawing is read again (it keeps its group so the group notices)
+        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle']) delete n[k];
+        out.push(n);
+      }
     }
     if (changed) { this.page.objects = out; this.erasedAny = true; this.dirty(); }
   }
@@ -1057,9 +1063,83 @@ export class Board {
     if (this.mode === 'draw') return this.scheduleSmart();
     const now = performance.now();
     this.pending = this.pending.filter((p) => now - p.t < 25000 && this.find(p.id));
-    const strokes = this.pending.map((p) => this.find(p.id));
+    let strokes = this.pending.map((p) => this.find(p.id));
     if (!strokes.length) return;
+    if (this.role === 'notes') strokes = this.pullGroups(strokes);
     this.recognize(strokes, false);
+  }
+  // ---------- re-reading drawings (notes) ----------
+  // strokes that were already turned into something remember their group; when a new stroke
+  // touches a group, or part of a group is erased, the old reading is undone and the whole
+  // drawing is read again with the new information
+  pullGroups(pend) {
+    const ids = new Set(pend.map((x) => x.id));
+    const reach = 18 / this.view.s;
+    const boxes = pend.map((x) => bbox(x.pts));
+    const pull = new Set();
+    // only drawings the new strokes really touch (ink to ink), not ones that are merely nearby
+    const touch = (a, b) => {
+      const r2 = reach * reach;
+      for (const p of a.pts) for (const q of b.pts) { const dx = p[0] - q[0], dy = p[1] - q[1]; if (dx * dx + dy * dy < r2) return true; }
+      return false;
+    };
+    for (const o of this.objects) {
+      if (o.type !== 'stroke' || !o.grp || ids.has(o.id) || pull.has(o.grp)) continue;
+      const b = bbox(o.pts);
+      for (let i = 0; i < pend.length; i++) if (boxGap(boxes[i], b) < reach && touch(pend[i], o)) { pull.add(o.grp); break; }
+    }
+    if (!pull.size) return pend;
+    this.checkpoint();
+    const out = pend.slice();
+    for (const g of pull) for (const m of this.uninterpret(g)) {
+      if (ids.has(m.id)) continue;
+      ids.add(m.id); out.push(m);
+      this.pending.push({ id: m.id, t: performance.now() });
+    }
+    return out;
+  }
+  uninterpret(gid) {
+    const mem = this.objects.filter((o) => o.type === 'stroke' && o.grp === gid);
+    for (const m of mem) {
+      if (m.raw) m.pts = m.raw;
+      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'grp', 'grpN']) delete m[k];
+    }
+    const P = this.app.playground;
+    if (P && P !== this && P.objects.some((o) => o.srcGrp === gid)) {
+      P.checkpoint();
+      P.page.objects = P.objects.filter((o) => o.srcGrp !== gid);
+      if (P.active && !P.find(P.active)) P.setActive(null);
+      P.changed();
+      this.app.follow.arrange();
+    }
+    this.dirty();
+    return mem;
+  }
+  // after erasing / undoing in the notes: groups that lost strokes are read again
+  checkGroups() {
+    if (this.role !== 'notes' || this._checking) return;
+    this._checking = true;
+    try {
+      const count = new Map();
+      for (const o of this.objects) if (o.type === 'stroke' && o.grp) {
+        const c = count.get(o.grp) || { n: 0, N: o.grpN || 0 };
+        c.n++; count.set(o.grp, c);
+      }
+      let again = false;
+      for (const [g, c] of count) if (c.N && c.n !== c.N) {
+        for (const m of this.uninterpret(g)) this.pending.push({ id: m.id, t: performance.now() });
+        again = true;
+      }
+      // things in the playground whose drawing was erased completely
+      const P = this.app.playground;
+      if (P && P.objects.some((o) => o.srcGrp && !count.has(o.srcGrp))) {
+        P.page.objects = P.objects.filter((o) => !o.srcGrp || count.has(o.srcGrp));
+        if (P.active && !P.find(P.active)) P.setActive(null);
+        P.dirty();
+        this.app.follow.arrange();
+      }
+      if (again) this.scheduleSmart();
+    } finally { this._checking = false; }
   }
   // cluster strokes spatially
   clusters(strokes) {
@@ -1077,12 +1157,27 @@ export class Board {
   recognize(strokes, manual) {
     const S = this.app.settings;
     const consumed = new Set();
+    const mathIds = new Set();
     let did = false;
+    const groups = [];
     for (let cl of this.clusters(strokes)) {
+      const gid = uid();
+      groups.push({ gid, cl: cl.slice() });
       // ---- math ----
       if (S.math) {
         const mathRes = this.tryMath(cl, manual);
-        if (mathRes) { mathRes.forEach((id) => consumed.add(id)); did = true; continue; }
+        if (mathRes) { mathRes.forEach((id) => { consumed.add(id); mathIds.add(id); }); did = true; continue; }
+      }
+      // ---- doodles: stick figures, suns, houses… become polished living versions ----
+      if (this.livingOn()) {
+        const d = recognizeDoodle(cl, this.view.s);
+        if (d) {
+          this.checkpoint();
+          cl.forEach((x, i) => { x.living = 'doodle'; if (i === 0) x.doodle = { kind: d.kind }; else delete x.doodle; consumed.add(x.id); });
+          this.toast(`Drew ${DOODLE_NAMES[d.kind]} — it's alive on the left ←`);
+          did = true;
+          continue;
+        }
       }
       // ---- 3D ----
       if (S.solids && cl.length >= 2) {
@@ -1098,7 +1193,7 @@ export class Board {
           if (r.kind === 'cylinder' && r.dims.h) dims.h = clamp(+(r.dims.h).toFixed(1), 0.6, 5);
           if (r.kind === 'cone' && r.dims.h) dims.h = clamp(+(r.dims.h * dims.r).toFixed(1), 0.6, 5);
           const o = this.newSolid(r.kind, r.box.cx, r.box.cy, Math.max(r.box.w, r.box.h) * 1.15, dims, cl[0].color);
-          if (H !== this) { this.app.follow.placeSolid(o); }
+          if (H !== this) { o.srcGrp = gid; this.app.follow.placeSolid(o); }
           else { this.objects.push(o); this.setActive(o.id); }
           cl.forEach((s) => consumed.add(s.id));
           this.toast(`Recognized <b>${SOLID_KINDS[r.kind].name}</b> ${SOLID_KINDS[r.kind].zh} — ${H === this ? 'drag to rotate' : 'shown in the playground ←'}`);
@@ -1126,6 +1221,12 @@ export class Board {
         if (ids.length) { ids.forEach((id) => consumed.add(id)); did = true; continue; }
       }
       if (manual) cl.forEach((s) => consumed.add(s.id));
+    }
+    // every stroke that became something remembers its drawing, so it can be read again later
+    if (this.role === 'notes') for (const { gid, cl } of groups) {
+      const mem = cl.filter((x) => consumed.has(x.id) && !mathIds.has(x.id) && this.objects.includes(x));
+      // small strokes next to a reading (a face in a head, a door label) belong to it too
+      for (const x of mem) { x.grp = gid; x.grpN = mem.length; }
     }
     this.pending = this.pending.filter((p) => !consumed.has(p.id));
     if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
@@ -1221,6 +1322,7 @@ export class Board {
       if (r && r.kind === 'line' ? size < 60 : !r && size < 90) continue;
       if (r) {
         if (!saved) { this.checkpoint(); saved = true; }
+        if (!s.raw) s.raw = s.pts;
         s.pts = r.pts; s.shape = r.kind;
         if (this.isUnderline(s)) continue;
         s.living = 'shape';
@@ -1238,6 +1340,7 @@ export class Board {
     const r = snapShape(s.pts);
     if (!r) return false;
     this.checkpoint();
+    if (this.role === 'notes' && !s.raw) s.raw = s.pts;
     s.pts = r.pts;
     s.shape = r.kind;
     this.dirty();
