@@ -176,6 +176,85 @@ export function roundLoop(pts) {
   if (ar > 0.8 && ar < 1.25) { const r = (b.w + b.h) / 4; return { kind: 'circle', loose: true, pts: sampleEllipse(b.cx, b.cy, r, r, 72) }; }
   return { kind: 'ellipse', loose: true, pts: sampleEllipse(b.cx, b.cy, b.w / 2, b.h / 2, 72) };
 }
+// a sloppy triangle or box: overshooting tails, a gap where it should close, wobbly sides,
+// rounded corners. Cut the tails, find the 3 or 4 real corners, check the sides are straight.
+export function roughPolygon(pts) {
+  if (pts.length < 10) return null;
+  const b0 = bbox(pts), diag = Math.hypot(b0.w, b0.h) || 1;
+  const n = pts.length, k = Math.max(3, Math.floor(n * 0.3));
+  let best = Infinity, bi = 0, bj = n - 1;
+  for (let i = 0; i < k; i++) for (let j = n - k; j < n; j++) {
+    if (j - i < n * 0.5) continue;
+    const d = dist(pts[i], pts[j]);
+    if (d < best) { best = d; bi = i; bj = j; }
+  }
+  // the stroke crosses itself near the start: cut the tails there; otherwise it has a gap,
+  // so keep all of it and let the gap close straight
+  let loop;
+  if (best <= diag * 0.07) loop = pts.slice(bi, bj + 1);
+  else if (dist(pts[0], pts[n - 1]) <= diag * 0.3) loop = pts;
+  else return null;
+  if (pathLength(loop) < diag * 1.8) return null;
+  const M = 72, R = resampleN(loop, M), w = 3;
+  // turning over a short window, so a rounded corner still counts as one corner
+  const turn = [];
+  for (let i = 0; i < M; i++) {
+    const a = R[(i - w + M) % M], c0 = R[i], c = R[(i + w) % M];
+    let d = Math.abs(Math.atan2(c[1] - c0[1], c[0] - c0[0]) - Math.atan2(c0[1] - a[1], c0[0] - a[0]));
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    turn.push(d);
+  }
+  const cand = [];
+  for (let i = 0; i < M; i++) {
+    if (turn[i] < 0.75) continue;
+    let peak = true;
+    for (let o = 1; o <= 5 && peak; o++) if (turn[(i + o) % M] > turn[i] || turn[(i - o + M) % M] > turn[i]) peak = false;
+    if (peak && !cand.some((j) => Math.min(Math.abs(j - i), M - Math.abs(j - i)) <= 5)) cand.push(i);
+  }
+  if (cand.length !== 3 && cand.length !== 4) return null;
+  cand.sort((a, b) => a - b);
+  const V = cand.map((i) => R[i]);
+  // every side is about straight
+  for (let c = 0; c < cand.length; c++) {
+    const i0 = cand[c], i1 = cand[(c + 1) % cand.length], A = V[c], B = V[(c + 1) % V.length];
+    const len = dist(A, B);
+    if (len < diag * 0.15) return null;
+    for (let i = i0; i !== i1; i = (i + 1) % M) {
+      const P = R[i];
+      const dev = Math.abs((B[0] - A[0]) * (A[1] - P[1]) - (A[0] - P[0]) * (B[1] - A[1])) / (len || 1);
+      if (dev > Math.max(len * 0.12, diag * 0.05)) return null;
+    }
+  }
+  if (V.length === 3) return { kind: 'triangle', rough: true, pts: densify([...V, V[0]]) };
+  const axis = V.every((p, i) => {
+    const q = V[(i + 1) % 4];
+    const dx = Math.abs(q[0] - p[0]), dy = Math.abs(q[1] - p[1]);
+    return Math.min(dx, dy) < 0.3 * Math.max(dx, dy);
+  });
+  if (axis) {
+    const xs = V.map((p) => p[0]).sort((a, b) => a - b), ys = V.map((p) => p[1]).sort((a, b) => a - b);
+    const x0 = (xs[0] + xs[1]) / 2, x1 = (xs[2] + xs[3]) / 2, y0 = (ys[0] + ys[1]) / 2, y1 = (ys[2] + ys[3]) / 2;
+    const bw = x1 - x0, bh = y1 - y0;
+    const sq = Math.abs(bw - bh) < 0.15 * Math.max(bw, bh);
+    const r = sq ? (() => { const s2 = (bw + bh) / 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; return [[cx - s2 / 2, cy - s2 / 2], [cx + s2 / 2, cy - s2 / 2], [cx + s2 / 2, cy + s2 / 2], [cx - s2 / 2, cy + s2 / 2]]; })()
+      : [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    return { kind: sq ? 'square' : 'rectangle', rough: true, pts: densify([...r, r[0]]) };
+  }
+  // a tilted box: four near-right angles make a true rectangle at that tilt
+  const ang = (a, o, c) => { const u = [a[0] - o[0], a[1] - o[1]], v = [c[0] - o[0], c[1] - o[1]]; return Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) || 1)))); };
+  if (V.every((p, i) => Math.abs(ang(V[(i + 3) % 4], p, V[(i + 1) % 4]) - Math.PI / 2) < 0.28)) {
+    const cx = V.reduce((a, p) => a + p[0], 0) / 4, cy = V.reduce((a, p) => a + p[1], 0) / 4;
+    const e1 = [V[1][0] - V[0][0] + V[2][0] - V[3][0], V[1][1] - V[0][1] + V[2][1] - V[3][1]];
+    const th = Math.atan2(e1[1], e1[0]);
+    let bw = (dist(V[0], V[1]) + dist(V[3], V[2])) / 2, bh = (dist(V[1], V[2]) + dist(V[0], V[3])) / 2;
+    const sq = Math.abs(bw - bh) < 0.15 * Math.max(bw, bh);
+    if (sq) bw = bh = (bw + bh) / 2;
+    const c = Math.cos(th), sn = Math.sin(th);
+    const r = [[-bw / 2, -bh / 2], [bw / 2, -bh / 2], [bw / 2, bh / 2], [-bw / 2, bh / 2]].map(([x, y]) => [cx + x * c - y * sn, cy + x * sn + y * c]);
+    return { kind: sq ? 'square' : 'rectangle', rough: true, pts: densify([...r, r[0]]) };
+  }
+  return { kind: 'quadrilateral', rough: true, pts: densify([...V, V[0]]) };
+}
 export function snapShape(pts, opt) {
   if (pts.length < 4) return null;
   const b = bbox(pts);
@@ -190,7 +269,9 @@ export function snapShape(pts, opt) {
     else if (Math.abs(deg - 90) < 5) c = [a[0], c[1]];
     return { kind: 'line', pts: densify([a, c]) };
   }
-  if (closedness(pts) > 0.22 || L < diag * 2.2) return opt && opt.open ? arcCircle(pts) || roundLoop(pts) : null;
+  if (closedness(pts) > 0.22 || L < diag * 2.2) return opt && opt.open ? roughPolygon(pts) || arcCircle(pts) || roundLoop(pts) : null;
+  // clear corners win over a loose oval fit (a tilted square is not a circle)
+  if (opt && opt.open) { const rp = roughPolygon(pts); if (rp) return rp; }
   const ef = ellipseFit(pts);
   const poly = rdp(pts, diag * 0.06);
   // drop duplicate closing vertex

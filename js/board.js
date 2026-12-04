@@ -1356,6 +1356,8 @@ export class Board {
           const lb = unionBox(line.map((s) => bbox(s.pts)));
           // in a written word no one pen stroke fills most of the word (a cube's front face does)
           const hog = line.length >= 2 && line.some((s) => { const b = bbox(s.pts); return b.w > 0.6 * lb.w && b.h > 0.7 * lb.h; });
+          // a closed box or triangle in one stroke is never a letter
+          if (line.some((s) => { const r = snapShape(s.pts, { open: true }); return r && ['square', 'rectangle', 'triangle', 'quadrilateral'].includes(r.kind); })) return false;
           return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h && !hog;
         };
         const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (!sure && this.writingLike(x.line) ? 0.1 : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3)))

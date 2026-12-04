@@ -296,7 +296,12 @@ export class Living {
     if (kind === 'circle') {
       body = Bodies.circle(b.cx, b.cy, Math.max(6, (b.w + b.h) / 4), { ...opt, restitution: 0.45, friction: 0.6 });
     } else if (kind === 'rectangle' || kind === 'square') {
-      body = Bodies.rectangle(b.cx, b.cy, Math.max(8, b.w), Math.max(8, b.h), opt);
+      // a tilted box keeps its tilt: sides and angle from its corners
+      const v = rdp(pts, 2);
+      if (v.length >= 4 && Math.abs(Math.atan2(v[1][1] - v[0][1], v[1][0] - v[0][0])) % (Math.PI / 2) > 0.05) {
+        const ang = Math.atan2(v[1][1] - v[0][1], v[1][0] - v[0][0]);
+        body = Bodies.rectangle(b.cx, b.cy, Math.max(8, dist(v[0], v[1])), Math.max(8, dist(v[1], v[2])), { ...opt, angle: ang });
+      } else body = Bodies.rectangle(b.cx, b.cy, Math.max(8, b.w), Math.max(8, b.h), opt);
     } else if (kind === 'line') {
       const a = pts[0], z = pts[pts.length - 1];
       const len = Math.max(8, dist(a, z));
