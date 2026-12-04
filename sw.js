@@ -1,10 +1,10 @@
 // Offline cache for the app shell (works on GitHub Pages under any sub-path).
-const CACHE = 'inklab-v29';
+const CACHE = 'inklab-v30';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/board.js', 'js/follow.js', 'js/living.js', 'js/doodles.js',
   'js/circuit.js', 'js/numberline.js', 'js/topics.js', 'js/nets.js', 'js/sketch.js', 'js/handwriting.js', 'js/lexicon.js', 'js/buddy.js', 'js/mathkeys.js', 'js/quantum.js', 'js/algebra.js', 'js/chem.js', 'js/electro.js', 'js/paper.js', 'js/reveal.js',
-  'models/sketchnet.json', 'models/sketchnet.bin', 'models/letternet.json', 'models/letternet.bin', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js', 'js/htr.js', 'models/htr/config.json', 'models/symbols.json', 'models/htr/model.onnx', 'vendor/ort/ort.wasm.bundle.min.mjs',
+  'models/sketchnet.json', 'models/sketchnet.bin', 'models/letternet.json', 'models/letternet.bin', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js', 'js/htr.js', 'js/trace.js', 'models/htr/config.json', 'models/symbols.json', 'models/htr/model.onnx', 'vendor/ort/ort.wasm.bundle.min.mjs',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

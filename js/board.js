@@ -1176,6 +1176,8 @@ export class Board {
   }
   // one line → { text, conf, lex }: the stroke network when it reads a real word, else the letter-by-letter reader
   readLine(line) {
+    // outlines traced from a photo are not writing (leaves and fur read as words)
+    if (line.length && line.every((s) => s.photo)) return null;
     const old = readWords(line, this.view.s);
     const h = this.htrGet(line);
     if (!h || h === 'wait') return old;
@@ -1301,7 +1303,17 @@ export class Board {
     const parent = strokes.map((_, i) => i);
     const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
     for (let i = 0; i < strokes.length; i++) for (let j = i + 1; j < strokes.length; j++)
-      if (boxGap(boxes[i], boxes[j]) < gapT) parent[find(i)] = find(j);
+    {
+      const gap = boxGap(boxes[i], boxes[j]);
+      if (gap >= gapT) continue;
+      // ink from a picture was all laid down at once: two drawings of a size side by side are two
+      // drawings unless they (nearly) touch; small parts near a bigger one (rays, eyes) are its parts
+      if (strokes[i].pic && strokes[i].pic === strokes[j].pic) {
+        const lo = Math.min(sizes[i], sizes[j]), hi = Math.max(sizes[i], sizes[j]);
+        if (lo > 0.6 * hi && gap > Math.max(6 / this.view.s, 0.25 * lo)) continue;
+      }
+      parent[find(i)] = find(j);
+    }
     const groups = new Map();
     strokes.forEach((s, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); });
     // words on one line belong together ("a tree"): letter-sized groups side by side, a word-gap apart
@@ -1318,11 +1330,25 @@ export class Board {
       const ov = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
       if (ov < lo * 0.5) continue;
       const gap = Math.max(a.minX - b.maxX, b.minX - a.maxX);
-      if (gap < hi * 1.1) lp[lf(i)] = lf(j);
+      // (in a picture the drawings were not written one after another: only close letters are a word)
+      const pic = gs[i][0].pic && gs[i][0].pic === gs[j][0].pic;
+      if (gap < hi * (pic ? 0.8 : 1.1)) lp[lf(i)] = lf(j);
     }
     const lines = new Map();
-    gs.forEach((g, i) => { const r = lf(i); if (!lines.has(r)) lines.set(r, []); lines.get(r).push(...g); });
-    return [...lines.values()];
+    gs.forEach((g, i) => { const r = lf(i); if (!lines.has(r)) lines.set(r, []); lines.get(r).push(g); });
+    const out = [];
+    for (const parts of lines.values()) {
+      const all = parts.flat();
+      // in a picture, a row of shapes looks just like a row of letters: it is a word only if it reads as one
+      if (parts.length > 1 && all.every((x) => x.pic)) {
+        // (a box or a triangle in one stroke is never a letter)
+        const boxy = all.some((x) => { const r = snapShape(x.pts, { open: true }); return r && ['square', 'rectangle', 'triangle', 'quadrilateral', 'polygon', 'star'].includes(r.kind); });
+        const w = !boxy && this.readLine(all);
+        if (!(w && w.lex && w.conf > 0.25)) { out.push(...parts); continue; }
+      }
+      out.push(all);
+    }
+    return out;
   }
   recognize(strokes, manual) {
     const S = this.app.settings;
