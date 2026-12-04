@@ -313,6 +313,8 @@ export class Board {
       }
       ctx.stroke();
     }
+    const L = this.role === 'playground' && this.app.living;
+    if (L) L.step(now);
     const drag = this.dragSel;
     for (const o of this.objects) {
       const moving = drag && this.sel.has(o.id);
@@ -327,6 +329,8 @@ export class Board {
       this.drawObject(o);
       ctx.restore();
     }
+    // living drawings from the notes (playground only)
+    if (L) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); L.draw(ctx); ctx.restore(); }
     // live stroke
     if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
     // lasso
@@ -373,7 +377,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active()) this.dirty();
+    if (this.anim.size || anim.active() || (L && L.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -656,6 +660,8 @@ export class Board {
     this.downAt = { X, Y, wx, wy, t: performance.now() };
     if (e.button === 1 || this.spaceDown || this.tool === 'hand' || e.button === 2) { this.mode = 'pan'; this.canvas.style.cursor = 'grabbing'; return; }
 
+    // living drawings on the playground can be grabbed and thrown
+    if (this.role === 'playground' && !['eraser', 'text', 'hand'].includes(this.tool) && this.app.living && this.app.living.grab(wx, wy)) { this.mode = 'living'; return; }
     // object interaction (smart pen / select / touch)
     const interactive = this.tool === 'smart' || this.tool === 'select' || e.pointerType === 'touch';
     if (this.tool === 'select') {
@@ -733,9 +739,11 @@ export class Board {
           if (Math.hypot(w[0] - last[0], w[1] - last[1]) * this.view.s > 1.2) this.live.pts.push(w);
         }
         this.dirty();
+        if (this.role === 'notes' && this.app.living) this.app.playground.dirty();
         return;
       }
       case 'lasso': this.lasso.push([wx, wy]); this.dirty(); return;
+      case 'living': this.app.living.drag(wx, wy); return;
       case 'erase': this.eraseAt(wx, wy); return;
       case 'selmove': {
         const d = this.dragSel;
@@ -772,6 +780,7 @@ export class Board {
         break;
       }
       case 'lasso': this.finishLasso(); break;
+      case 'living': this.app.living.release(); break;
       case 'erase': if (!this.erasedAny) this.stacks()[0].pop(); else this.changed(); break;
       case 'selmove': this.commitSelDrag(); break;
       case 'interact': this.endInteract(); break;
@@ -1099,13 +1108,62 @@ export class Board {
       }
       // ---- 2D shapes ----
       if (S.shapes && cl.length === 1) {
-        if (this.trySnap(cl)) { consumed.add(cl[0].id); did = true; continue; }
+        if (this.trySnap(cl)) { consumed.add(cl[0].id); if (this.livingOn() && !this.isUnderline(cl[0])) cl[0].living = 'shape'; did = true; continue; }
+      }
+      // ---- living drawings: bigger strokes that are not writing come alive on the left ----
+      if (this.livingOn()) {
+        const ids = this.makeLiving(cl);
+        if (ids.length) { ids.forEach((id) => consumed.add(id)); did = true; continue; }
       }
       if (manual) cl.forEach((s) => consumed.add(s.id));
     }
     this.pending = this.pending.filter((p) => !consumed.has(p.id));
     if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
     this.changed();
+  }
+  livingOn() { return this.role === 'notes' && this.app.layout === 'notes' && this.app.settings.living !== false && !!this.app.living; }
+  // a straight line drawn just under writing is an underline, not a ramp
+  isUnderline(s) {
+    if (s.shape !== 'line') return false;
+    const a = s.pts[0], z = s.pts[s.pts.length - 1];
+    if (Math.abs(z[1] - a[1]) > 0.15 * Math.abs(z[0] - a[0])) return false;
+    const x0 = Math.min(a[0], z[0]), x1 = Math.max(a[0], z[0]), y = (a[1] + z[1]) / 2, reach = 46 / this.view.s;
+    return this.objects.some((o) => {
+      if (o === s) return false;
+      if (o.type === 'text') {
+        const w = (o.text.split('\n').reduce((m, l) => Math.max(m, l.length), 0)) * o.size * 0.55, h = o.size * 1.3 * o.text.split('\n').length;
+        return o.x < x1 && o.x + w > x0 && y > o.y && y - (o.y + h) < reach;
+      }
+      if (o.type === 'stroke' && !o.living) {
+        const b = bbox(o.pts);
+        return Math.max(b.w, b.h) * this.view.s < 60 && b.minX < x1 && b.maxX > x0 && y > b.cy && y - b.maxY < reach;
+      }
+      return false;
+    });
+  }
+  // strokes in a cluster that look like drawings (not handwriting) become living drawings
+  makeLiving(cl) {
+    const out = [];
+    let saved = false;
+    for (const s of cl) {
+      if (s.hl || s.living) continue;
+      const b = bbox(s.pts);
+      const size = Math.max(b.w, b.h) * this.view.s;
+      if (size < 34) continue; // letters and digits stay notes
+      const r = snapShape(s.pts);
+      // small closed shapes (wheels, balls) count; small open strokes are writing
+      if (r && r.kind === 'line' ? size < 60 : !r && size < 90) continue;
+      if (r) {
+        if (!saved) { this.checkpoint(); saved = true; }
+        s.pts = r.pts; s.shape = r.kind;
+        if (this.isUnderline(s)) continue;
+        s.living = 'shape';
+      } else if (size >= 90) s.living = 'free';
+      else continue;
+      out.push(s.id);
+    }
+    if (out.length) this.dirty();
+    return out;
   }
   trySnap(cl) {
     const s = cl[0];

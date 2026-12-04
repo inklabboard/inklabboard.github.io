@@ -312,3 +312,19 @@ body[data-layout="notes"] .board[data-role="playground"] { flex: 1.55 1 0; }
 .seg.notemode button { color: #d9e0e5; }
 .seg.notemode button.on { background: #f3f5f7; color: #1f6fe0; }
 .text-edit { border-color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.06); }
+
+/* ---------- living drawings control pill (playground) ---------- */
+.livebar {
+  position: absolute; top: 40px; right: 58px; z-index: 6;
+  display: flex; align-items: center; gap: 2px;
+  background: #ffffff; color: #3a4048; border-radius: 999px;
+  padding: 3px 4px 3px 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  font: 500 12px "Segoe UI", system-ui, sans-serif;
+}
+.livebar[hidden] { display: none; }
+.livebar .lt { margin-right: 6px; color: #6b737c; }
+.livebar button {
+  border: 0; background: transparent; color: #3a4048; cursor: pointer;
+  min-width: 28px; height: 26px; border-radius: 999px; padding: 0 8px; font: inherit;
+}
+.livebar button:hover { background: #eef1f4; }

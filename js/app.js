@@ -5,12 +5,13 @@ import { Board, newDoc, ser } from './board.js';
 import { loadTemplates, addUserSample, getUserSamples, clearUserSamples, recognizeSymbol, KNOWN_LABELS } from './recognizer.js';
 import { escapeHtml } from './util.js';
 import { Follower } from './follow.js';
+import { Living } from './living.js';
 
 const KEY = 'inklab.state.v1';
 
 class App {
   constructor() {
-    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100 };
+    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100, living: true };
     this.layout = 'notes';
     const wrap = document.getElementById('boards');
     this.follow = new Follower(this);
@@ -20,6 +21,7 @@ class App {
     this.boards = [new Board(wrap, this, 'Board A'), new Board(wrap, this, 'Board B'), this.playground, this.notes];
     this.boards[0].el.style.order = 2; this.boards[1].el.style.order = 3;
     this.current = this.notes;
+    this.living = new Living(this);
     this.load();
     this.applyLayout();
     this.bindTop();
@@ -50,6 +52,7 @@ class App {
     this.boards.forEach((b) => b.syncUI());
   }
   changed(board) {
+    if (this.living && (board === this.notes || board === this.playground)) this.living.changed();
     if (this.layout === 'sync') this.boards.forEach((b) => b !== board && (b.dirty(), b.syncUI()));
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => this.saveNow(), 600);
@@ -167,6 +170,7 @@ class App {
       <label class="tog"><input type="checkbox" data-s="solids" ${s.solids ? 'checked' : ''}> Sketched solids → 3D models</label>
       <label class="tog"><input type="checkbox" data-s="shapes" ${s.shapes ? 'checked' : ''}> Rough shapes → clean shapes (circle, rectangle, triangle, line…)</label>
       <label class="tog"><input type="checkbox" data-s="shapesPen" ${s.shapesPen ? 'checked' : ''}> Also clean up shapes drawn with the plain Pen</label>
+      <label class="tog"><input type="checkbox" data-s="living" ${s.living !== false ? 'checked' : ''}> Living drawings: shapes drawn in your notes come alive in the playground</label>
       <label class="rng">Recognize after a pause of <input type="range" min="500" max="3000" step="100" data-s="delay" value="${s.delay}"> <b>${(s.delay / 1000).toFixed(1)} s</b></label>
       <h3>Handwriting</h3>
       <p class="muted">${getUserSamples().length} personal samples saved. Teaching a few of your own symbols makes recognition much more accurate.</p>
@@ -179,6 +183,7 @@ class App {
       if (!k) return;
       s[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
       if (k === 'delay') e.target.nextElementSibling.textContent = (s.delay / 1000).toFixed(1) + ' s';
+      if (k === 'living' && this.living) { if (!s.living) this.living.reset(); this.living.changed(); }
       this.saveNow();
     });
     m.addEventListener('click', (e) => {
@@ -223,6 +228,7 @@ class App {
         <div><h3>✍ Write an equation</h3><p>Write <i>y = x² − 3</i> or <i>y = A sin x + B</i>. Pause for a second and it is graphed. Letters like A, B, k become sliders you can animate ▶. Several lines go on the same graph. Inequalities like <i>y &lt; 2x + 1</i> shade their region. Tap the green label to correct what was recognized.</p></div>
         <div><h3>🧊 Sketch a solid</h3><p>Draw a cube, a cuboid, a prism, a pyramid, a cylinder (two ellipses + sides), a cone or a sphere. It becomes a 3D model. Drag to rotate, flick to spin.</p></div>
         <div><h3>◩ Slice it</h3><p>Section shows a cutting plane and the cross-section in blue, with its true shape and angles beside the solid (triangle → hexagon). Or press ⦁ Points and tap three spots on the edges: the cut goes through them. Drag the pink dot to slide the plane. ✂ splits the solid, ⧉ unfolds it into a net.</p></div>
+        <div><h3>🌱 Living drawings</h3><p>In the Notes layout, draw in your notes and it comes alive on the left. Circles, boxes and triangles become real objects that fall, roll and stack. Lines and curves become ramps and hills. Draw a box with two circles on its edge and you get a car on wheels. Grab anything on the left and throw it. The pill at the top has pause, a nudge, Earth / Moon / Space gravity and reset.</p></div>
         <div><h3>▢ Clean shapes</h3><p>A single large circle, rectangle, triangle or line drawn with the Smart pen snaps to a neat shape.</p></div>
         <div><h3>🖐 Navigate</h3><p>Wheel / pinch to zoom, two fingers / space-drag / right-drag to pan. Scroll over a graph to zoom the graph. Shift-drag a graph or solid to move it.</p></div>
         <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export PNG, teach your handwriting. Drag the orb anywhere.</p></div>
