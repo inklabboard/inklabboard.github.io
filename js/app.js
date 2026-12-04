@@ -15,7 +15,7 @@ const KEY = 'inklab.state.v1';
 
 class App {
   constructor() {
-    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100, living: true, topics: true, buddy: true };
+    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100, quiet: 5000, living: true, topics: true, buddy: true };
     this.layout = 'notes';
     const wrap = document.getElementById('boards');
     this.follow = new Follower(this);
@@ -66,8 +66,9 @@ class App {
   changed(board) {
     if (board === this.notes && this.notes.checkGroups) this.notes.checkGroups();
     if (this.living && (board === this.notes || board === this.playground)) this.living.changed();
-    if (this.topics && board === this.notes) this.topics.changed();
-    if (this.buddy && board === this.notes) this.buddy.changed();
+    // what answers on the left waits, like everything else, until the notes are quiet
+    if (this.topics && board === this.notes) this.follow.whenQuiet('topics', () => this.topics.changed());
+    if (this.buddy && board === this.notes) this.follow.whenQuiet('buddy', () => this.buddy.changed());
     if (this.layout === 'sync') this.boards.forEach((b) => b !== board && (b.dirty(), b.syncUI()));
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => this.saveNow(), 600);
@@ -191,6 +192,7 @@ class App {
       <label class="tog"><input type="checkbox" data-s="buddy" ${s.buddy !== false ? 'checked' : ''}> Inky the board buddy answers what you write ("hi", "thank you", numbers, colours…)</label>
       <label class="tog"><input type="checkbox" data-s="topics" ${s.topics !== false ? 'checked' : ''}> Pictures: people, places, events and things you type get a picture card (looks them up on Wikipedia)</label>
       <label class="rng">Recognize after a pause of <input type="range" min="500" max="3000" step="100" data-s="delay" value="${s.delay}"> <b>${(s.delay / 1000).toFixed(1)} s</b></label>
+      <label class="rng">Playground answers when notes are quiet for <input type="range" min="1000" max="10000" step="500" data-s="quiet" value="${s.quiet}"> <b>${(s.quiet / 1000).toFixed(1)} s</b></label>
       <h3>Handwriting</h3>
       <p class="muted">${getUserSamples().length} personal samples saved. Teaching a few of your own symbols makes recognition much more accurate.</p>
       <div class="row"><button data-x="teach">✍ Teach symbols</button><button data-x="clearsamples">Delete my samples</button></div>
@@ -201,7 +203,7 @@ class App {
       const k = e.target.dataset.s;
       if (!k) return;
       s[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
-      if (k === 'delay') e.target.nextElementSibling.textContent = (s.delay / 1000).toFixed(1) + ' s';
+      if (k === 'delay' || k === 'quiet') e.target.nextElementSibling.textContent = (s[k] / 1000).toFixed(1) + ' s';
       if (k === 'topics' && this.topics) { this.topics.scan(); this.playground.dirty(); }
       if (k === 'living' && this.living) { if (!s.living) this.living.reset(); this.living.changed(); }
       this.saveNow();
@@ -259,7 +261,8 @@ class App {
         <div><h3>🌱 Living drawings</h3><p>In the Notes layout, draw in your notes and it comes alive on the left. Circles, boxes and triangles become real objects that fall, roll and stack. Lines and curves become ramps and hills. Draw a box with two circles on its edge and you get a car on wheels. Arrows between shapes make a diagram with flowing dots (water cycle, food chain, flowchart), and writing inside a shape becomes its label. An arrow from a ball into empty space launches it and draws its path. Quick doodles become polished, living versions: a stick figure walks and waves, a sun shines, a house smokes, a tree sways, and smileys, flowers, hearts, stars and clouds work too. Draw a circuit (a battery as the two-line symbol, a long line for + and a short one for −, circles for bulbs, and wires) and the current really flows: bulbs in series share it and glow dimmer, bulbs on their own branch stay bright, a bare wire across the battery is a short circuit, and a gap is an open circuit. Tap a wire on the left to add a switch, tap it again to close it. Draw a level line with tick marks and it becomes a number line: write numbers under the ticks to set the scale, draw arcs between ticks as hops and a frog acts them out while the equation builds (2 + 3 − 1 = 4), put dots on it to mark values, or tap the line on the left to send the frog there. Change a drawing on the right (add to it, erase part of it, undo) and its old reading is undone and it is read again. Grab anything on the left and throw it. The pill at the top has pause, a nudge, Earth / Moon / Space gravity and reset.</p></div>
         <div><h3>▢ Clean shapes</h3><p>A single large circle, rectangle, triangle or line drawn with the Smart pen snaps to a neat shape.</p></div>
         <div><h3>🖐 Navigate</h3><p>Wheel / pinch to zoom, two fingers / space-drag / right-drag to pan. Scroll over a graph to zoom the graph. Shift-drag a graph or solid to move it.</p></div>
-        <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export (PNG, print, read a picture), teach your handwriting. Drag the orb anywhere.</p></div>
+        <div><h3>◉ Tool orb</h3><p>The round button opens a ring of 11 kinds of tools, over 160 in all: graphs (∫ and Σ too), algebra balances, solids, shapes, living drawings, molecules and reactions, quantum, pens, backgrounds, pages, files. Pick a kind for its card, or Search to find any tool by name. Drag the orb anywhere.</p></div>
+        <div><h3>⏳ Answers when you pause</h3><p>While you write, the playground shows <i>Loading…</i>; once your notes have been quiet for 5 seconds it answers everything together (change the wait in Settings).</p></div>
         <div><h3>📷 Read a picture</h3><p>📷 in the top bar (or menu orb → Export → <b>Read picture</b>), or drop a picture on the board, or paste one (Ctrl+V). The text in it (a worksheet, a textbook page, a photo of the whiteboard, a screenshot) is read right here on your device and added to your notes line by line, so the playground acts on it just like typed notes: equations graph, reactions balance, charges make fields. Everything else in it (a drawing, a diagram, handwriting, a photo of the whiteboard) is redrawn by the pen as ink, in its own colours, right where you drop it, and read like your own drawing: shapes snap, drawn things come alive and handwritten words are read. One Ctrl+Z takes the whole picture back. Printed text reads best; tap any line to fix a misread. The reader loads the first time you use it (about 10 MB), then works offline.</p></div>
         <div><h3>🖨 Print</h3><p>🖨 in the top bar (or menu orb → Export → <b>Print</b>) prints every page of that board on white paper, one page per sheet. Choose “Save as PDF” in the print window to keep a digital copy.</p></div>
       </div>

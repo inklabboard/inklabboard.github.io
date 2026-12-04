@@ -127,7 +127,8 @@ const sureWord = (w, big) => w.confidence >= 90 && wh(w) < big * 3 && LEX.has(w.
 function printWords(l, big0, min = 30) {
   const ws = (l.words || []).filter((w) => w.bbox && w.text && w.text.trim());
   // (a line of nothing but sure words is let through at any size)
-  const big = ws.length && ws.every((w) => sureWord(w, big0)) ? big0 * 3 : big0;
+  // (a lone two-letter word, "am", is too easy to see in grain: it needs company or more letters)
+  const big = ws.length && ws.every((w) => sureWord(w, big0)) && (ws.length >= 2 || /\p{L}{3,}/u.test(ws[0].text)) ? big0 * 3 : big0;
   if (!ws.length) return l.confidence >= min && (!l.bbox || l.bbox.y1 - l.bbox.y0 < big) ? { text: l.text || '', words: [] } : null;
   const sure = ws.filter((w) => w.confidence >= Math.max(min, 50) && wh(w) < big);
   if (!sure.length) return null;

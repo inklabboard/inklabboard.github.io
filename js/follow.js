@@ -144,7 +144,48 @@ export class Follower {
   }
 
   // text line on the notes board was created / edited / deleted
+  // ---- the quiet gate: input in the notes (ink, typed lines, a dropped picture) keeps the playground
+  // "loading" until nothing new has come for a while; then everything is answered together ----
+  bump(job) {
+    if (job) (this.jobs || (this.jobs = new Map())).set(job.key, job.fn);
+    clearTimeout(this.gateT);
+    this.gateT = setTimeout(() => this.flush(), this.app.settings.quiet ?? 5000);
+    this.waiting = true;
+    this.loading(true);
+  }
+  // run now, or when the notes go quiet if input is still coming
+  whenQuiet(key, fn) {
+    if (this.waiting) (this.jobs || (this.jobs = new Map())).set(key, fn);
+    else fn();
+  }
+  flush() {
+    clearTimeout(this.gateT);
+    const N = this.app.notes;
+    // still holding the pen: wait on
+    if (N && N.pointers && N.pointers.size) { this.gateT = setTimeout(() => this.flush(), 400); return; }
+    const jobs = [...(this.jobs || new Map()).values()];
+    this.jobs = new Map();
+    this.waiting = false;
+    this.loading(false);
+    for (const f of jobs) { try { f(); } catch (e) { console.warn(e); } }
+    if (N && N.pending.length) N.processSmart();
+  }
+  loading(on) {
+    const P = this.P;
+    if (!P || !P.el) return;
+    let el = P.el.querySelector('.thinking');
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'thinking hidden';
+      el.innerHTML = '<span class="dots"><i></i><i></i><i></i></span> Loading…';
+      (P.el.querySelector('.board-head') || P.el).appendChild(el);
+    }
+    el.classList.toggle('hidden', !on);
+  }
   onText(o, notes, removed) {
+    this.bump({ key: 'text:' + o.id, fn: () => this.showText(o, notes, removed) });
+  }
+  showText(o, notes, removed) {
     const P = this.P;
     if (!P) return;
     P.checkpoint();

@@ -142,12 +142,34 @@ export async function pipeline(only) {
     'stick figure': () => [[[circ(300, 200, 40), lnS([300, 240], [300, 380]), lnS([240, 290], [360, 290]), lnS([300, 380], [250, 470]), lnS([300, 380], [350, 470])], 4500]],
     'arrow one stroke': () => [[[L([[100, 300], [400, 300], [370, 275], [400, 300], [368, 325]])], 3500]],
     'pentagon': () => [[[move(sloppy(SHAPES.pent, { wob: 4, gap: 0.2 }), 100, 100)], 3500]],
+    // from a real board: a small box drawn with tails crossing at a corner, then a big hand "Hi" right beside it
+    'box then big Hi beside it': () => [
+      [[[[53, 200], [52, 222], [44, 250], [36, 272], [60, 276], [92, 268], [100, 262], [99, 240], [100, 214], [76, 214], [52, 218], [27, 222]].flatMap((p, i, a) => (i ? lnS(a[i - 1], p, 6).slice(1) : [p]))], 3200],
+      [[lnS([145, 205], [145, 370], 24), lnS([183, 238], [167, 375], 24), lnS([135, 330], [177, 332], 10)], 300],
+      [[lnS([205, 342], [202, 382], 8), lnS([218, 311], [219, 313], 3)], 3800],
+    ],
+    // a cube drawn the slow way: the front square, a pause (it snaps), then the depth lines one by one
+    'cube drawn in pauses': () => [
+      [[[...lnS([300, 310], [450, 310]), ...lnS([450, 310], [450, 460]).slice(1), ...lnS([450, 460], [300, 460]).slice(1), ...lnS([300, 460], [300, 310]).slice(1)]], 3000],
+      [[lnS([300, 310], [350, 260], 10)], 2500],
+      [[lnS([350, 260], [500, 260], 20)], 2500],
+      [[lnS([450, 310], [500, 260], 10)], 2500],
+      [[lnS([500, 260], [500, 410], 20)], 2500],
+      [[lnS([450, 460], [500, 410], 10)], 4000],
+    ],
+    // a lumpy egg, started with a little hook
+    'lumpy egg': () => [[[[[200, 30], [185, 32], [190, 25], [215, 10], [262, 12], [300, 30], [302, 70], [298, 110], [290, 140], [270, 160], [240, 165], [205, 150], [175, 125], [162, 100], [165, 70], [178, 50], [192, 38]].flatMap((p, i, a) => (i ? lnS(a[i - 1], p, 6).slice(1).map((q) => [q[0] + rnd() * 1.5, q[1] + rnd() * 1.5]) : [p]))], 3800]],
   };
-  for (const [k, f] of Object.entries(cases)) {
-    if (only && !k.includes(only)) continue;
-    reseed(17); reset();
-    for (const [strokes, settle] of f()) await draw(strokes, { gap: 220, settle });
-    out[k] = summary();
-  }
+  // these cases pause about a second between parts: the notes answer after that much quiet, not the usual 5 s
+  const set = window.inklab.notes.app.settings, quiet = set.quiet;
+  set.quiet = 1100;
+  try {
+    for (const [k, f] of Object.entries(cases)) {
+      if (only && !k.includes(only)) continue;
+      reseed(17); reset();
+      for (const [strokes, settle] of f()) await draw(strokes, { gap: 220, settle });
+      out[k] = summary();
+    }
+  } finally { set.quiet = quiet; }
   return out;
 }

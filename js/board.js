@@ -18,6 +18,7 @@ import { parseLine, numbersIn, hitTerm, dropSlots, applyMove, checkStep, drawBal
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
+import { toolkit } from './tools.js';
 import { fmtNum } from './mathparse.js';
 
 export const COLORS = ['#ffffff', '#ff5a5f', '#ffd23f', '#3ddc97', '#4aa3ff', '#c08bff', '#ff9f43', '#111111'];
@@ -1155,6 +1156,8 @@ export class Board {
 
   // ---------- smart pen ----------
   scheduleSmart() {
+    // the notes wait until you have stopped for a while (the playground shows it is loading), then answer all at once
+    if (this.role === 'notes' && this.app.follow) { clearTimeout(this.smartTimer); this.app.follow.bump(); return; }
     clearTimeout(this.smartTimer);
     this.smartTimer = setTimeout(() => this.processSmart(), this.app.settings.delay);
   }
@@ -1303,6 +1306,12 @@ export class Board {
     const gapT = Math.max(28 / this.view.s, median(sizes) * 0.9);
     const parent = strokes.map((_, i) => i);
     const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    // a stroke that is a whole polygon on its own (asked once per stroke)
+    const boxyMemo = new Map();
+    const boxy = (s) => {
+      if (!boxyMemo.has(s)) { let r = null; try { r = snapShape(s.pts, { open: true }); } catch { r = null; } boxyMemo.set(s, !!r && ['square', 'rectangle', 'triangle', 'quadrilateral', 'polygon', 'star'].includes(r.kind)); }
+      return boxyMemo.get(s);
+    };
     for (let i = 0; i < strokes.length; i++) for (let j = i + 1; j < strokes.length; j++)
     {
       const gap = boxGap(boxes[i], boxes[j]);
@@ -1322,6 +1331,11 @@ export class Board {
             if (r && ['square', 'rectangle', 'triangle', 'quadrilateral', 'polygon', 'star', 'circle', 'ellipse'].includes(r.kind)) continue;
           }
         }
+      } else if (gap > Math.max(6 / this.view.s, 0.15 * Math.min(sizes[i], sizes[j]))) {
+        // by hand too: a box or a triangle drawn in one go, not touching what is beside it, is a shape of its own
+        // (a roof sits on its house and a door in it; a box next to a word is not a letter of it)
+        const poly = (k) => { const r = boxy(strokes[k]); return r; };
+        if (poly(i) || poly(j)) continue;
       }
       parent[find(i)] = find(j);
     }
@@ -1333,9 +1347,11 @@ export class Board {
     const lp = gs.map((_, i) => i);
     const lf = (i) => (lp[i] === i ? i : (lp[i] = lf(lp[i])));
     const letterish = (b) => b.h * this.view.s >= 14 && b.h * this.view.s <= 300;
+    // (a box, a triangle drawn in one stroke is never a letter of a word)
+    const shapeOnly = gs.map((g) => g.length === 1 && boxy(g[0]));
     for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) {
       const a = B[i], b = B[j];
-      if (!letterish(a) || !letterish(b)) continue;
+      if (!letterish(a) || !letterish(b) || shapeOnly[i] || shapeOnly[j]) continue;
       const lo = Math.min(a.h, b.h), hi = Math.max(a.h, b.h);
       if (hi > lo * 2.6) continue;
       const ov = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
@@ -1453,9 +1469,11 @@ export class Board {
           const hog = line.length >= 2 && line.some((s) => { const b = bbox(s.pts); return b.w > 0.6 * lb.w && b.h > 0.7 * lb.h; });
           // a closed box or triangle in one stroke is never a letter
           if (line.some((s) => { const r = snapShape(s.pts, { open: true }); return r && ['square', 'rectangle', 'triangle', 'quadrilateral'].includes(r.kind); })) return false;
-          return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h && !hog;
+          // (a short word in tall capitals, "Hi", is narrower than a long one)
+          const n = w.text.replace(/\s/g, '').length;
+          return n >= 2 && lb.w >= (n <= 2 ? 0.38 : 0.5) * lb.h && !hog;
         };
-        const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (!sure && this.writingLike(x.line) ? 0.1 : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3 && /^[A-Za-z ]+$/.test(x.w.text))))
+        const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (this.writingLike(x.line) ? (sure ? 0.15 : 0.1) : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3 && /^[A-Za-z ]+$/.test(x.w.text))))
           && !(sure && sketchOK && sk.p > 0.85 && words.some(({ w }) => w.conf < 0.55));
         let words = null, isWords = false, rest = null;
         // a written sum with "=" and numbers both sides is not a misread word ("4+1=5" is not "this")
@@ -1907,7 +1925,11 @@ export class Board {
     const s = cl[0];
     const b = bbox(s.pts);
     if (Math.max(b.w, b.h) * this.view.s < 70) return false;
-    const r = snapShape(s.pts, { open: Math.max(b.w, b.h) * this.view.s >= 90 });
+    const big = Math.max(b.w, b.h) * this.view.s >= 90;
+    let r = snapShape(s.pts, { open: big });
+    // a smaller one still forgives tails and wobble when it is clearly a box or a triangle (corners, straight sides);
+    // only round ones wait for the bigger size, so an O or a D written large is not snapped
+    if (!r && !big) { const q = snapShape(s.pts, { open: true }); if (q && ['square', 'rectangle', 'triangle', 'quadrilateral', 'polygon', 'star'].includes(q.kind)) r = q; }
     if (!r) return false;
     this.checkpoint();
     if (this.role === 'notes' && !s.raw) s.raw = s.pts;
@@ -2854,37 +2876,96 @@ export class Board {
   toggleRadial(sub) {
     const r = this.radial;
     if (!r.classList.contains('hidden') && !sub) return this.closeRadial();
-    const items = sub === 'solids'
-      ? Object.entries(SOLID_KINDS).map(([k, v]) => ({ id: 'solid:' + k, label: v.name, zh: v.zh }))
-      : sub === 'files'
-        ? [{ id: 'png', label: 'PNG', zh: '图片' }, { id: 'print', label: 'Print', zh: '打印' }, { id: 'read', label: 'Read picture', zh: '识图' }]
-      : sub === 'bg'
-        ? [{ id: 'bg:slate', label: 'Slate' }, { id: 'bg:green', label: 'Chalk' }, { id: 'bg:black', label: 'Black' }, { id: 'bg:white', label: 'White' }, { id: 'pat:none', label: 'Plain' }, { id: 'pat:grid', label: 'Grid' }, { id: 'pat:lines', label: 'Lines' }]
-        : [
-          { id: 'graph', label: 'Graph', zh: '函数' }, { id: 'solids', label: 'Solids', zh: '立体' }, { id: 'text', label: 'Text', zh: '文字' },
-          { id: 'bg', label: 'Board', zh: '背景' }, { id: 'files', label: 'Export', zh: '导出' }, { id: 'teach', label: 'Teach', zh: '笔迹' },
-          { id: 'fit', label: 'Fit all', zh: '全览' }, { id: 'help', label: 'Help', zh: '帮助' },
-        ];
+    // the toolkit's kinds on the wheel; each opens its card of tools
+    const kit = toolkit();
+    const items = [...kit.map((c) => ({ id: 'cat:' + c.id, label: c.icon + ' ' + c.label, zh: c.zh })), { id: 'search', label: '🔍 Search', zh: `${kit.reduce((n, c) => n + c.items.length, 0)} tools` }];
     const ob = this.orb.getBoundingClientRect(), eb = this.el.getBoundingClientRect();
-    const cx = ob.left - eb.left + ob.width / 2, cy = ob.top - eb.top + ob.height / 2;
-    const R = sub === 'solids' ? 150 : 112;
+    const n = items.length, R = 150, m = 40;
+    // too small a board for the wheel: straight to the card
+    // (clear of the header, the colour bar on the right and the toolbar along the bottom)
+    const top = 52, right = 58, bottom = 78;
+    if (this.W < 2 * (R + m) + right || this.H < 2 * (R + m) + top + bottom) return this.openToolCard(null);
+    // a full ring round the orb, slid in from the edges until it fits
+    const cx = clamp(ob.left - eb.left + ob.width / 2, R + m, this.W - R - m - right), cy = clamp(ob.top - eb.top + ob.height / 2, R + m + top, this.H - R - m - bottom);
     r.innerHTML = '';
-    // arc direction: open toward the board centre
-    const toward = Math.atan2(this.H / 2 - cy, this.W / 2 - cx);
-    const span = Math.min(Math.PI * 2, items.length * (sub === 'solids' ? 0.42 : 0.62));
+    const hub = document.createElement('button');
+    hub.className = 'ritem rhub';
+    hub.innerHTML = 'Tools<small>工具</small>';
+    hub.style.left = cx + 'px'; hub.style.top = cy + 'px';
+    hub.onclick = (e) => { e.stopPropagation(); this.closeRadial(); };
+    r.appendChild(hub);
     items.forEach((it, i) => {
-      const a = toward - span / 2 + (span * (i + 0.5)) / items.length;
+      const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
       const b = document.createElement('button');
       b.className = 'ritem';
-      b.innerHTML = `${escapeHtml(it.label)}${it.zh ? `<small>${it.zh}</small>` : ''}`;
+      b.innerHTML = `${escapeHtml(it.label)}${it.zh ? `<small>${escapeHtml(it.zh)}</small>` : ''}`;
       b.style.left = cx + Math.cos(a) * R + 'px';
       b.style.top = cy + Math.sin(a) * R + 'px';
-      b.style.transitionDelay = i * 18 + 'ms';
-      b.onclick = (e) => { e.stopPropagation(); this.radialAction(it.id); };
+      b.style.transitionDelay = i * 14 + 'ms';
+      b.onclick = (e) => { e.stopPropagation(); this.openToolCard(it.id === 'search' ? null : it.id.slice(4)); };
       r.appendChild(b);
     });
     r.classList.remove('hidden');
     requestAnimationFrame(() => r.classList.add('open'));
+  }
+  // a card of tools: one kind, or all of them to search through
+  openToolCard(cat) {
+    const kit = toolkit();
+    const r = this.radial;
+    r.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = 'toolcard';
+    const ob = this.orb.getBoundingClientRect(), eb = this.el.getBoundingClientRect();
+    const cx = ob.left - eb.left + ob.width / 2, cy = ob.top - eb.top + ob.height / 2;
+    const w = Math.min(420, this.W - 24), h = Math.min(460, this.H - 90);
+    card.style.width = w + 'px';
+    card.style.maxHeight = h + 'px';
+    card.style.left = clamp(cx < this.W / 2 ? cx + 30 : cx - 30 - w, 12, this.W - w - 12) + 'px';
+    card.style.top = clamp(cy < this.H / 2 ? cy - 20 : cy - h + 20, 46, this.H - h - 12) + 'px';
+    const tabs = kit.map((c) => `<button class="tc-tab${c.id === cat ? ' on' : ''}" data-cat="${c.id}" title="${escapeHtml(c.label)}">${c.icon}</button>`).join('');
+    card.innerHTML = `<div class="tc-head"><input class="tc-search" type="search" placeholder="Search all tools… 搜索" aria-label="Search tools"><button class="tc-x" title="Close">✕</button></div>
+      <div class="tc-tabs">${tabs}</div><div class="tc-title"></div><div class="tc-grid"></div>`;
+    r.appendChild(card);
+    const grid = card.querySelector('.tc-grid'), title = card.querySelector('.tc-title'), q = card.querySelector('.tc-search');
+    const show = (list, head) => {
+      title.textContent = head;
+      grid.innerHTML = '';
+      if (!list.length) { grid.innerHTML = '<div class="tc-none">No tool by that name — try a word like “graph”, “cat” or “H2O”.</div>'; return; }
+      for (const t of list) {
+        const b = document.createElement('button');
+        b.className = 'tc-item';
+        b.title = t.hint || t.label;
+        b.innerHTML = (t.swatch ? `<i class="tc-sw" style="--c:${t.swatch}"></i>` : '') + `<span>${escapeHtml(t.label)}</span>${t.zh ? `<small>${escapeHtml(t.zh)}</small>` : ''}`;
+        b.onclick = (e) => {
+          e.stopPropagation();
+          this.closeRadial();
+          try { t.run(this.app, this); } catch (err) { this.toast(`That tool couldn't run here: ${escapeHtml(err.message || String(err))}`, 4000); }
+        };
+        grid.appendChild(b);
+      }
+    };
+    const pick = (id) => {
+      const c = kit.find((k) => k.id === id) || kit[0];
+      card.querySelectorAll('.tc-tab').forEach((t) => t.classList.toggle('on', t.dataset.cat === c.id));
+      show(c.items, `${c.icon} ${c.label} ${c.zh} · ${c.items.length}`);
+    };
+    const all = kit.flatMap((c) => c.items.map((t) => ({ ...t, cat: c })));
+    const search = () => {
+      const s = q.value.trim().toLowerCase();
+      if (!s) return pick(card.querySelector('.tc-tab.on')?.dataset.cat || cat || kit[0].id);
+      card.querySelectorAll('.tc-tab').forEach((t) => t.classList.remove('on'));
+      const hits = all.filter((t) => [t.label, t.zh, t.hint, t.cat.label, t.cat.zh].some((v) => v && String(v).toLowerCase().includes(s)));
+      show(hits, `${hits.length} found`);
+    };
+    card.querySelector('.tc-tabs').onclick = (e) => { const t = e.target.closest('.tc-tab'); if (t) { e.stopPropagation(); q.value = ''; pick(t.dataset.cat); } };
+    card.querySelector('.tc-x').onclick = (e) => { e.stopPropagation(); this.closeRadial(); };
+    q.oninput = search;
+    q.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Escape') this.closeRadial(); if (e.key === 'Enter') grid.querySelector('.tc-item')?.click(); };
+    card.addEventListener('pointerdown', (e) => e.stopPropagation());
+    if (cat) pick(cat); else { show(all, `All ${all.length} tools`); card.querySelectorAll('.tc-tab').forEach((t) => t.classList.remove('on')); }
+    r.classList.remove('hidden');
+    r.classList.add('open');
+    if (!cat || matchMedia('(pointer: fine)').matches) setTimeout(() => q.focus(), 30);
   }
   closeRadial() { this.radial.classList.add('hidden'); this.radial.classList.remove('open'); }
   radialAction(id) {

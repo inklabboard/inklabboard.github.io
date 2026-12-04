@@ -220,6 +220,14 @@ export function roughPolygon(pts) {
     if (peak && !cand.some((j) => Math.min(Math.abs(j - i), M - Math.abs(j - i)) <= 4)) cand.push(i);
   }
   cand.sort((a, b) => a - b);
+  // two corners a short side apart are one corner drawn with a bevel: keep the sharper
+  for (let again = cand.length > 3 && cand.length !== 10; again;) {
+    again = false;
+    for (let c = 0; c < cand.length && cand.length > 3; c++) {
+      const i = cand[c], j = cand[(c + 1) % cand.length];
+      if (dist(R[i], R[j]) < diag * 0.12) { cand.splice(turn[i] >= turn[j] ? (c + 1) % cand.length : c, 1); again = true; break; }
+    }
+  }
   // a star: ten corners, turning out and in by turns
   if (cand.length === 10) {
     const s0 = sgn[cand[0]];
@@ -250,7 +258,7 @@ export function roughPolygon(pts) {
     for (let i = i0; i !== i1; i = (i + 1) % M) {
       const P = R[i];
       const dev = Math.abs((B[0] - A[0]) * (A[1] - P[1]) - (A[0] - P[0]) * (B[1] - A[1])) / (len || 1);
-      if (dev > Math.max(len * 0.12, diag * 0.05)) return null;
+      if (dev > Math.max(len * 0.15, diag * 0.065)) return null; // (a hand-drawn side bows a little)
     }
   }
   if (V.length >= 5) {
