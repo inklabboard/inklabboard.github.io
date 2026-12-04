@@ -19,7 +19,7 @@ const SOLID_WORDS = [
   ['frustum', /frustum|truncated\s+cone|圆台/i],
   ['cylinder', /cylinders?|圆柱/i],
   ['cone', /\bcones?\b|圆锥/i],
-  ['sphere', /spheres?\b|\bball\b|球/i],
+  ['sphere', /(?<!inscribed\s)spheres?\b|\bball\b|(?<!内切)球/i],
 ];
 
 // named curves → example equations (used when a line names a concept but has no equation)
@@ -138,7 +138,7 @@ export class Follower {
     const kind = findSolid(line);
     let solid = null;
     const prev = this.latestSolid();
-    const talksAbout = prev && prev.kind === kind && (SECTION_WORD.test(line) || NET_WORD.test(line) || SPLIT_WORD.test(line) || SPIN_WORD.test(line) || INFO_WORD.test(line) || /(the|this|that|its)|这个|该/i.test(line));
+    const talksAbout = prev && prev.kind === kind && (SECTION_WORD.test(line) || NET_WORD.test(line) || SPLIT_WORD.test(line) || SPIN_WORD.test(line) || INFO_WORD.test(line) || /\b(the|this|that|its)\b|这个|该/i.test(line));
     if (kind && !talksAbout) {
       solid = P.newSolid(kind, 0, 0, 300, defaultDims(kind), '#ffffff');
       P.objects.push(solid);
@@ -166,6 +166,7 @@ export class Follower {
       if (NET_WORD.test(line) && target.kind !== 'sphere') {
         target.unfold.target = 1; target.section.on = false; target.split = false; P.anim.add(target.id); acted = true;
       }
+      if (/inscribed\s+(sphere|ball)|insphere|内切球/i.test(line) && ['cube', 'cuboid'].includes(target.kind)) { target.inscribed = true; target.section.on = false; target.unfold.target = 0; acted = true; }
       if (SPIN_WORD.test(line)) { target.spin = true; P.anim.add(target.id); acted = true; }
       if (INFO_WORD.test(line) && !acted) { P.wantPanel = 'info'; acted = true; }
       if (acted && !made) made = target;
@@ -227,9 +228,11 @@ export class Follower {
     } else if (graphs.length) gA = A;
     else if (solids.length) sA = A;
     if (gA) {
-      // newest graph gets the area; older ones (rare) are stacked behind it
+      // newest graph gets the area; older ones (rare) are stacked behind it.
+      // The video shows a moderate, roughly square graph, not one filling the board.
       const g = graphs[graphs.length - 1];
-      Object.assign(g, { x: gA.x, y: gA.y, w: gA.w, h: gA.h });
+      const gw = Math.min(gA.w, 680, gA.h * 1.35), gh = Math.min(gA.h, gw * 0.8);
+      Object.assign(g, { x: gA.x + (gA.w - gw) / 2, y: gA.y + (gA.h - gh) / 2, w: gw, h: gh });
       graphs.slice(0, -1).forEach((o, i) => Object.assign(o, { x: gA.x + gA.w + 60 + i * (o.w + 40), y: gA.y }));
     }
     if (sA) {
@@ -238,9 +241,10 @@ export class Follower {
       const shelf = solids.filter((o) => o !== main).slice(-4);
       const strip = shelf.length ? Math.min(80, sA.h * 0.22) : 0;
       const mh = sA.h - strip;
-      const room = main.section.on ? 0.6 : 0.86;
-      main.size = Math.max(60, Math.min(sA.w * room, mh * 0.86));
-      main.x = main.section.on ? sA.x + sA.w * 0.36 : sA.x + sA.w / 2;
+      // with a section on, the true shape slides out to the LEFT of the solid (as in the video), so keep room there
+      const room = main.section.on ? 0.45 : 0.86;
+      main.size = Math.max(60, Math.min(sA.w * room, mh * 0.86, 380));
+      main.x = main.section.on ? sA.x + sA.w * 0.64 : sA.x + sA.w / 2;
       main.y = sA.y + mh / 2;
       const tw = sA.w / Math.max(4, shelf.length);
       shelf.forEach((o, i) => {

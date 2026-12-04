@@ -552,10 +552,9 @@ function drawPoly(ctx, P, proj, R, cam, ink, style, S, isPart, sec) {
     ctx.beginPath();
     corners.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = 'rgba(80, 220, 150, 0.10)';
-    ctx.fill();
-    ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = 'rgba(80, 220, 150, 0.55)';
+    // the video shows only the blue section, so the cutting plane is just a faint hint
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -563,7 +562,7 @@ function drawPoly(ctx, P, proj, R, cam, ink, style, S, isPart, sec) {
     ctx.beginPath();
     sp.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = 'rgba(56, 132, 255, 0.62)';
+    ctx.fillStyle = 'rgba(43, 140, 255, 0.72)';
     ctx.fill();
     ctx.strokeStyle = '#7fb2ff';
     ctx.lineWidth = 2;
@@ -702,11 +701,27 @@ export function drawTrueShape(ctx, sec, x, y, size, curved) {
     i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
   });
   ctx.closePath();
-  ctx.fillStyle = 'rgba(56,132,255,0.85)';
+  ctx.fillStyle = 'rgba(43,140,255,0.92)';
   ctx.fill();
-  ctx.strokeStyle = '#b9d4ff';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 1.2;
   ctx.stroke();
+  // interior angle at each corner, like the video (60°, 120°…)
+  if (!curved && f.length <= 10) {
+    const P2 = f.map((p) => [x + (p[0] - mx) * k, y - (p[1] - my) * k]);
+    const cx2 = P2.reduce((a, p) => a + p[0], 0) / P2.length, cy2 = P2.reduce((a, p) => a + p[1], 0) / P2.length;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `${Math.max(9, Math.min(12, size * 0.11))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    P2.forEach((p, i) => {
+      const a = P2[(i + P2.length - 1) % P2.length], b = P2[(i + 1) % P2.length];
+      const u1 = [a[0] - p[0], a[1] - p[1]], u2 = [b[0] - p[0], b[1] - p[1]];
+      const ang = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / (Math.hypot(...u1) * Math.hypot(...u2) || 1)))) * 180 / Math.PI;
+      if (ang > 178) return;
+      const t = Math.min(0.42, 16 / (Math.hypot(cx2 - p[0], cy2 - p[1]) || 1));
+      ctx.fillText(Math.round(ang) + '°', p[0] + (cx2 - p[0]) * t, p[1] + (cy2 - p[1]) * t);
+    });
+  }
   ctx.restore();
   return sectionName(f, curved);
 }
@@ -736,4 +751,41 @@ export function findSectionPreset(P, k) {
     }
   }
   return best;
+}
+
+// sphere inscribed in a cube / cuboid: shaded ball with a red great circle and a green equator (as in the video)
+export function drawInscribedSphere(ctx, P, proj, S) {
+  const xs = P.V.map((v) => v[0]), ys = P.V.map((v) => v[1]), zs = P.V.map((v) => v[2]);
+  const r = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), Math.max(...zs) - Math.min(...zs)) / 2;
+  const c = [(Math.max(...xs) + Math.min(...xs)) / 2, (Math.max(...ys) + Math.min(...ys)) / 2, (Math.max(...zs) + Math.min(...zs)) / 2];
+  const o = proj(c), e = proj([c[0] + r, c[1], c[2]]), e2 = proj([c[0], c[1] + r, c[2]]);
+  const R = Math.max(Math.hypot(e.x - o.x, e.y - o.y), Math.hypot(e2.x - o.x, e2.y - o.y), r * S * 0.9);
+  ctx.save();
+  const gr = ctx.createRadialGradient(o.x - R * 0.35, o.y - R * 0.4, R * 0.1, o.x, o.y, R);
+  gr.addColorStop(0, 'rgba(150,205,255,0.95)'); gr.addColorStop(0.55, 'rgba(48,140,250,0.9)'); gr.addColorStop(1, 'rgba(20,80,190,0.92)');
+  ctx.fillStyle = gr;
+  ctx.beginPath(); ctx.arc(o.x, o.y, R, 0, Math.PI * 2); ctx.fill();
+  const ring = (axisA, axisB, color, w) => {
+    const pts = [];
+    for (let i = 0; i <= 72; i++) {
+      const t = (i / 72) * Math.PI * 2;
+      pts.push(proj([c[0] + r * (Math.cos(t) * axisA[0] + Math.sin(t) * axisB[0]), c[1] + r * (Math.cos(t) * axisA[1] + Math.sin(t) * axisB[1]), c[2] + r * (Math.cos(t) * axisA[2] + Math.sin(t) * axisB[2])]));
+    }
+    const zc = o.z;
+    for (const front of [false, true]) {
+      ctx.beginPath();
+      let on = false;
+      pts.forEach((p) => {
+        const isFront = p.z >= zc;
+        if (isFront !== front) { on = false; return; }
+        on ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); on = true;
+      });
+      ctx.strokeStyle = color; ctx.globalAlpha = front ? 1 : 0.35; ctx.lineWidth = front ? w : w * 0.6; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+  ring([1, 0, 0], [0, 0, 1], '#9be15d', Math.max(2, R * 0.07)); // equator
+  ring([0, 1, 0], [0, 0, 1], '#ff3b4f', Math.max(2, R * 0.07)); // great circle
+  ctx.restore();
+  return { o, R };
 }

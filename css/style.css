@@ -233,3 +233,82 @@ kbd { background: #2a343c; border: 1px solid var(--line); border-bottom-width: 2
 body[data-layout="notes"] .board[data-role="notes"] canvas { cursor: crosshair; }
 .board[data-role="playground"] .board-head .chip:first-child { color: #ffd23f; }
 .help > div.wide { grid-column: 1 / -1; border-color: #2f6f52; }
+
+/* =====================================================================
+   Video skin: matches the classroom board in the reference video
+   (slate panels, thin icon rail, white rounded toolbars, white "AI" orb)
+   ===================================================================== */
+#boards { background: #cfd4d8; gap: 8px; padding: 8px; }
+.board { border-radius: 3px; border: 7px solid #1d2125; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+.board.focused { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(43, 140, 255, 0.45); }
+body[data-layout="notes"] .board[data-role="playground"] { flex: 1.55 1 0; }
+
+/* mode tabs top-left: small light text, no pills */
+.board-head { top: 8px; left: 12px; gap: 0; align-items: center; }
+.chip { background: transparent; border: 0; border-radius: 0; backdrop-filter: none; color: #e3e8ec; font-size: 12px; padding: 2px 10px; }
+.chip.name::before { content: "▣"; margin-right: 6px; opacity: 0.8; }
+.chip.mode { color: #c9d2d9; border-left: 1px solid rgba(255, 255, 255, 0.35); }
+.chip.mode::before { content: "✋"; margin-right: 6px; font-size: 11px; }
+.board[data-role="playground"] .board-head .chip:first-child { color: #e3e8ec; }
+
+/* thin vertical rail of tiny colour/tool icons on the right edge */
+.pen-bar { right: 6px; gap: 6px; padding: 8px 4px; background: rgba(255, 255, 255, 0.07); border: 0; border-radius: 6px; backdrop-filter: none; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.35); }
+.swatch.on { transform: scale(1.25); border-color: #fff; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.6); }
+.width { width: 16px; height: 16px; border-radius: 4px; }
+.width i { background: #e9eef2; }
+.width.on { background: rgba(255, 255, 255, 0.2); }
+.pen-bar::after { content: ""; width: 12px; height: 20px; border-radius: 6px; background: #ffd53d; margin-top: 4px; }
+.sep.h { width: 12px; background: rgba(255, 255, 255, 0.2); }
+
+/* white rounded bottom toolbar */
+.bottom-bar { background: #f3f5f7; border: 0; border-radius: 8px; padding: 4px 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); backdrop-filter: none; }
+.tb { color: #5b656e; width: 34px; height: 32px; border-radius: 6px; }
+.tb svg { width: 19px; height: 19px; }
+.tb:hover { background: #e2e6ea; }
+.tb.on, .tb[data-tool="smart"].on { background: #dce9fb; color: #1f6fe0; }
+.bottom-bar .sep { background: #d3d9de; }
+.pageno { color: #6b757e; }
+
+/* white "AI" orb with a ring of tiny tool icons */
+.orb {
+  width: 66px; height: 66px; padding: 0; display: block; background: #fbfcfd; border: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  left: auto; right: 64px; bottom: 74px;
+}
+.orb b { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font: 600 11px/1 system-ui, sans-serif; color: #49535c; background: #eef1f4; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.07); }
+.orb i { position: absolute; left: 50%; top: 50%; font-style: normal; font-size: 9px; color: #7b858e; transform: translate(-50%, -50%) rotate(var(--a)) translateY(-22px) rotate(calc(-1 * var(--a))); }
+.orb span { display: none; }
+.ritem { background: #fbfcfd; color: #2c353d; border: 0; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3); }
+.ritem small { color: #7b858e; }
+.ritem:hover { background: #dce9fb; }
+
+/* white floating object toolbar + light panels */
+.objbar { background: #f3f5f7; border: 0; border-radius: 7px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); color: #4e5861; backdrop-filter: none; padding: 3px; }
+.objbar button { color: #4e5861; font-size: 12.5px; }
+.objbar button:hover { background: #e2e6ea; }
+.objbar button.on { background: #dce9fb; color: #1f6fe0; }
+.objbar button[data-a="reset"] { background: #34c759; color: #fff; }
+.objpanel, .tagpop {
+  --text: #26303a; --muted: #6b757e; --line: rgba(0, 0, 0, 0.1);
+  background: #f7f8fa; color: var(--text); border: 0; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); backdrop-filter: none;
+}
+.objpanel .row button, .objpanel .grid button, .tagpop .row button, .tagpop .alts button, .param button { background: #e9edf1; color: #26303a; border-color: transparent; }
+.objpanel .row button:hover, .objpanel .grid button:hover, .objpanel .grid button.on, .param button.on { background: #dce9fb; color: #1f6fe0; }
+.objpanel .ph .secname { color: #1f6fe0; }
+.objpanel td:nth-child(2) { color: #1f6fe0; }
+.addeq input, .eqedit, .tagpop input { background: #fff; color: #26303a; }
+.objpanel input[type=range], .gsl input { accent-color: #2b8cff; }
+
+/* tiny parameter sliders inside the graph, top-right (A=1, B=0.6) */
+.gsl { position: absolute; left: 0; top: 0; width: 130px; padding: 4px 6px; z-index: 4; border-radius: 6px; background: rgba(30, 38, 46, 0.35); }
+.gsl label { display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 4px; color: #eef2f5; font: 10.5px/1.6 system-ui, sans-serif; }
+.gsl label b { font-weight: 500; }
+.gsl input { width: 100%; height: 12px; margin: 0; }
+
+.toast { background: #f3f5f7; color: #26303a; border: 0; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+.seg.mini { background: rgba(255, 255, 255, 0.1); border-color: transparent; }
+.seg.notemode button { color: #d9e0e5; }
+.seg.notemode button.on { background: #f3f5f7; color: #1f6fe0; }
+.text-edit { border-color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.06); }

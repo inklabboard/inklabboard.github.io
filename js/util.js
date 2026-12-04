@@ -163,3 +163,11 @@ export const aff = {
 export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+// boards keep redrawing while something is animating in (graphs drawing, solids forming)
+export const anim = {
+  until: 0,
+  kick(ms = 1200) { this.until = Math.max(this.until, performance.now() + ms); },
+  active() { return performance.now() < this.until; },
+};
+export const easeOut = (t) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);

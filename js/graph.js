@@ -1,10 +1,11 @@
+import { anim, easeOut } from './util.js';
 // Function graph panel: grid + axes, explicit / vertical / implicit curves,
 // parameters (A, B, k, ...) with sliders, key points (roots, extrema, intercepts),
 // intersections and hover tracing.
 
 import { parseEquation, fmtNum } from './mathparse.js';
 
-export const CURVE_COLORS = ['#ff5a5f', '#4aa3ff', '#ffd23f', '#3ddc97', '#c08bff', '#ff9f43', '#5ee7ff', '#ff7ac6'];
+export const CURVE_COLORS = ['#ff4f63', '#5fb6ff', '#ffd23f', '#3ddc97', '#c08bff', '#ff9f43', '#5ee7ff', '#ff7ac6'];
 
 const cache = new Map(); // src -> parsed equation
 export function getEq(src) {
@@ -25,7 +26,9 @@ export function addCurve(g, src, color) {
   if (!eq.ok) return null;
   const used = new Set(g.curves.map((c) => c.color));
   const col = color || CURVE_COLORS.find((c) => !used.has(c)) || CURVE_COLORS[g.curves.length % CURVE_COLORS.length];
-  const c = { id: Math.random().toString(36).slice(2, 9), src: eq.text, color: col, visible: true };
+  const c = { id: Math.random().toString(36).slice(2, 9), src: eq.text, color: col, visible: true, _born: performance.now() };
+  if (!g._born) g._born = performance.now();
+  anim.kick(1600);
   g.curves.push(c);
   syncParams(g);
   return c;
@@ -54,10 +57,13 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
   const toX = (x) => ox + x * ppu, toY = (y) => oy - y * ppu;
   const fromX = (X) => (X - ox) / ppu, fromY = (Y) => (oy - Y) / ppu;
   ctx.save();
-  // panel
+  const now = performance.now();
+  const born = g._born ? easeOut((now - g._born) / 450) : 1;
+  ctx.globalAlpha = born;
+  // panel (the board shows through, like the video)
   ctx.beginPath();
   ctx.rect(sx, sy, sw, sh);
-  ctx.fillStyle = 'rgba(14, 22, 30, 0.55)';
+  ctx.fillStyle = 'rgba(28, 36, 44, 0.42)';
   ctx.fill();
   ctx.clip();
 
@@ -70,14 +76,14 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
   if (g.grid) {
     ctx.lineWidth = 1;
     const minor = step / 5;
-    if (minor * ppu > 9) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    if (minor * ppu > 22) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
       ctx.beginPath();
       for (let x = Math.ceil(x0 / minor) * minor; x <= x1; x += minor) { const X = Math.round(toX(x)) + 0.5; ctx.moveTo(X, sy); ctx.lineTo(X, sy + sh); }
       for (let y = Math.ceil(y0 / minor) * minor; y <= y1; y += minor) { const Y = Math.round(toY(y)) + 0.5; ctx.moveTo(sx, Y); ctx.lineTo(sx + sw, Y); }
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.32)';
     ctx.beginPath();
     for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const X = Math.round(toX(x)) + 0.5; ctx.moveTo(X, sy); ctx.lineTo(X, sy + sh); }
     for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const Y = Math.round(toY(y)) + 0.5; ctx.moveTo(sx, Y); ctx.lineTo(sx + sw, Y); }
@@ -125,8 +131,8 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
   ctx.textBaseline = 'alphabetic';
   ctx.fillText('O', AY + 4 > sx + sw ? AY : AY - 14, AX + fs + 4);
 
-  // curves
-  const lw = Math.max(2, 2.6 * zoom);
+  // curves (each one draws itself in from left to right when it is new)
+  const lw = Math.max(1.8, 2.2 * zoom);
   const labels = [];
   const samples = {};
   for (const c of g.curves) {
@@ -136,11 +142,12 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
     ctx.strokeStyle = c.color;
     ctx.lineWidth = lw;
     ctx.lineJoin = 'round';
+    const prog = c._born ? easeOut((now - c._born - 250) / 1000) : 1;
     ctx.beginPath();
     if (eq.kind === 'y') {
       const pts = [];
       let pen = false, prevY = null;
-      for (let X = sx - 1; X <= sx + sw + 1; X += 1) {
+      for (let X = sx - 1; X <= sx - 1 + (sw + 2) * prog; X += 1) {
         env.x = fromX(X);
         const y = eq.fn(env);
         if (!Number.isFinite(y)) { pen = false; prevY = null; pts.push(null); continue; }

@@ -6,11 +6,12 @@ import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, esc
 import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
-import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset } from './solid.js';
+import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
+import { anim, easeOut } from './util.js';
 import { fmtNum } from './mathparse.js';
 
 export const COLORS = ['#ffffff', '#ff5a5f', '#ffd23f', '#3ddc97', '#4aa3ff', '#c08bff', '#ff9f43', '#111111'];
-export const WIDTHS = [2.5, 4, 7];
+export const WIDTHS = [2, 3, 6];
 export const BGS = {
   slate: { fill: '#2a3238', ink: '#ffffff', grid: 'rgba(255,255,255,0.06)' },
   green: { fill: '#20412f', ink: '#ffffff', grid: 'rgba(255,255,255,0.07)' },
@@ -47,7 +48,7 @@ export class Board {
     this.view = { s: 1, tx: 0, ty: 0 };
     this.tool = 'smart';
     this.color = COLORS[0];
-    this.width = WIDTHS[1];
+    this.width = WIDTHS[0];
     this.undo = new Map();
     this.redo = new Map();
     this.sel = new Set();
@@ -85,7 +86,7 @@ export class Board {
           <button class="tb sm" data-act="addpage" title="New page">＋</button>
         </div>
       </div>
-      <button class="orb" title="Menu"><span></span><span></span><span></span><span></span></button>
+      <button class="orb" title="AI menu"><b>AI</b>${['✎', '▦', '◇', '◯', '⌗', '✂'].map((c, i) => `<i style="--a:${i * 60}deg">${c}</i>`).join('')}</button>
       <div class="radial hidden"></div>
       <div class="toast hidden"></div>`;
     root.appendChild(el);
@@ -294,11 +295,26 @@ export class Board {
     const { ctx, dpr, view } = this;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const bg = this.bg;
-    ctx.fillStyle = bg.fill;
+    if (this.page.bg === 'slate') {
+      const gr = ctx.createLinearGradient(0, 0, this.W * 0.55, this.H);
+      if (this.role === 'notes') { gr.addColorStop(0, '#3b444c'); gr.addColorStop(1, '#262c32'); }
+      else { gr.addColorStop(0, '#66737e'); gr.addColorStop(0.5, '#4b5660'); gr.addColorStop(1, '#383f47'); }
+      ctx.fillStyle = gr;
+    } else ctx.fillStyle = bg.fill;
     ctx.fillRect(0, 0, this.W, this.H);
     this.drawPattern();
+    if (this.role === 'notes' || this.role === 'normal' && this.app.layout === 'sync' && this === this.app.boards[1]) {
+      // thin white corner brackets around the writing area (right panel in the video)
+      const m = 18, L = 12;
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (const [x, y, sx, sy] of [[m, 44, 1, 1], [this.W - m, 44, -1, 1], [m, this.H - 64, 1, -1], [this.W - m, this.H - 64, -1, -1]]) {
+        ctx.moveTo(x, y + sy * L); ctx.lineTo(x, y); ctx.lineTo(x + sx * L, y);
+      }
+      ctx.stroke();
+    }
     if (this.role === 'playground' && !this.objects.length) {
-      ctx.fillStyle = 'rgba(200,210,218,0.55)';
+      ctx.fillStyle = 'rgba(235,240,244,0.5)';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const cx = this.W / 2, cy = this.H / 2 - 20;
       ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
@@ -329,13 +345,11 @@ export class Board {
       ctx.beginPath();
       this.lasso.forEach((p, i) => { const [X, Y] = this.toScreen(...p); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
       ctx.closePath();
-      ctx.fillStyle = 'rgba(74,163,255,0.08)';
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
       ctx.fill();
-      ctx.setLineDash([5, 5]);
-      ctx.strokeStyle = '#4aa3ff';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.setLineDash([]);
     }
     // selection box
     if (this.sel.size) {
@@ -348,13 +362,13 @@ export class Board {
           const f = (X, Y) => [ax + drag.dx * view.s + (X - ax) * drag.k, ay + drag.dy * view.s + (Y - ay) * drag.k];
           [x0, y0] = f(x0, y0); [x1, y1] = f(x1, y1);
         }
-        ctx.strokeStyle = '#4aa3ff';
-        ctx.setLineDash([6, 4]);
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x0 - 6, y0 - 6, x1 - x0 + 12, y1 - y0 + 12);
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#4aa3ff';
-        ctx.beginPath(); ctx.arc(x1 + 6, y1 + 6, 7, 0, 7); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(x0 - 6) + 0.5, Math.round(y0 - 6) + 0.5, Math.round(x1 - x0 + 12), Math.round(y1 - y0 + 12));
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 4;
+        for (const [hx, hy] of [[x0 - 6, y0 - 6], [x1 + 6, y0 - 6], [x0 - 6, y1 + 6], [x1 + 6, y1 + 6]]) { ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 7); ctx.fill(); }
+        ctx.shadowBlur = 0;
         this.selScreen = { x0: x0 - 6, y0: y0 - 6, x1: x1 + 6, y1: y1 + 6 };
       }
     } else this.selScreen = null;
@@ -368,7 +382,8 @@ export class Board {
       ctx.stroke();
     }
     this.positionOverlays();
-    if (this.anim.size) this.dirty();
+    this.syncGraphSliders();
+    if (this.anim.size || anim.active()) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -435,6 +450,18 @@ export class Board {
     if (x > this.W || y > this.H || x + w < 0 || y + h < 0) return;
     const hov = this.hover && this.hover.id === o.id ? this.hover : null;
     drawGraph(this.ctx, o, x, y, w, h, this.view.s, hov);
+    if (this.active === o.id) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
+      ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 4;
+      for (const [hx, hy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) { ctx.beginPath(); ctx.arc(hx, hy, 5, 0, 7); ctx.fill(); }
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 2; j++) { ctx.beginPath(); ctx.arc(x + w / 2 - 12 + i * 6, y + h + 9 + j * 5, 1.3, 0, 7); ctx.fill(); }
+      ctx.restore();
+    }
   }
   geom(o) {
     const key = o.kind + JSON.stringify(o.dims);
@@ -450,11 +477,26 @@ export class Board {
   drawSolidObj(o) {
     const g = this.geom(o);
     const [cx, cy] = this.toScreen(o.x, o.y);
-    const S = (o.size * this.view.s) / (2 * g.norm) * 0.82;
+    const born = o._born ? easeOut((performance.now() - o._born) / 700) : 1;
+    const S = (o.size * this.view.s) / (2 * g.norm) * 0.82 * (0.88 + 0.12 * born);
     const ctx = this.ctx;
     const ink = this.inkColor(o.color || '#ffffff');
+    ctx.save();
+    ctx.globalAlpha = born;
     const res = drawSolid(ctx, { ...o, color: ink }, g, cx, cy, S);
+    ctx.restore();
     o._sec = res.sec;
+    const unfolded = o.unfold && o.unfold.t > 0.001;
+    if (o.inscribed && res.proj && !unfolded && !o.split) drawInscribedSphere(ctx, g.P, res.proj, S);
+    // selected polyhedron: white vertex dots, like the video
+    if (this.active === o.id && res.proj && !unfolded && !g.P.smooth && g.P.V.length <= 24) {
+      ctx.save();
+      ctx.fillStyle = '#ffffff'; ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 3;
+      for (const v of g.P.V) { const p = res.proj(v); ctx.beginPath(); ctx.arc(p.x, p.y, 3.4, 0, 7); ctx.fill(); }
+      ctx.restore();
+    }
+    if (o.section && o.section.on) { if (!o._secOnAt) { o._secOnAt = performance.now(); anim.kick(900); } }
+    else o._secOnAt = 0;
     // section handle + true shape
     if (res.sec && res.sec.poly && !(o.unfold && o.unfold.t > 0.001)) {
       if (!o.split) {
@@ -462,17 +504,17 @@ export class Board {
         const p = res.proj(c);
         o._handle = [p.x, p.y];
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 9, 0, 7);
-        ctx.fillStyle = '#3ddc97';
+        ctx.arc(p.x, p.y, 6, 0, 7);
+        ctx.fillStyle = '#ff6b8a';
         ctx.fill();
-        ctx.strokeStyle = '#0d2a1d';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
         // normal direction arrow
         const n = res.sec.n, k = g.norm * 0.35;
         const q = res.proj([c[0] + n[0] * k, c[1] + n[1] * k, c[2] + n[2] * k]);
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
-        ctx.strokeStyle = '#3ddc97'; ctx.lineWidth = 2.5; ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,107,138,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
         o._normalScreen = [q.x - p.x, q.y - p.y];
       } else o._handle = null;
       // true shape goes on whichever side of the solid has more room
@@ -481,16 +523,20 @@ export class Board {
       const room = Math.max(roomL, roomR);
       const tsSize = clamp(Math.min(o.size * this.view.s * 0.38, room * 0.75), 40, o.size * this.view.s * 0.38);
       const tsx = roomL >= roomR ? Math.min(cx - half - tsSize * 0.75, cx - o.size * this.view.s * 0.6) : Math.max(cx + half + tsSize * 0.75, cx + o.size * this.view.s * 0.6);
-      const tsy = cy;
-      const name = drawTrueShape(ctx, res.sec, tsx, tsy, tsSize, ['cylinder', 'cone', 'sphere', 'frustum'].includes(o.kind));
+      // the true shape slides out of the solid to its place beside it
+      const slide = o._secOnAt ? easeOut((performance.now() - o._secOnAt) / 650) : 1;
+      const tsxA = cx + (tsx - cx) * slide, tsy = cy;
+      const name = drawTrueShape(ctx, res.sec, tsxA, tsy, tsSize * (0.35 + 0.65 * slide), ['cylinder', 'cone', 'sphere', 'frustum'].includes(o.kind));
       const nameEl = this.active === o.id && this.overlay.querySelector('.objpanel .secname');
       if (nameEl && nameEl.textContent !== name) nameEl.textContent = name;
       ctx.font = `${Math.max(11, 13 * this.view.s)}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(255,255,255,0.85)';
       ctx.textAlign = 'center';
+      ctx.globalAlpha = slide;
       ctx.fillText(name, tsx, tsy + tsSize * 0.75);
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
       ctx.fillText(`area ≈ ${fmtNum(Math.round(res.sec.poly.area * 100) / 100)}`, tsx, tsy + tsSize * 0.75 + 17);
+      ctx.globalAlpha = 1;
       o._secName = name;
     } else o._handle = null;
   }
@@ -929,7 +975,9 @@ export class Board {
     o._editing = true;
     const oldText = o.text;
     if (!isNew) { o.text = ''; this.dirty(); }
-    setTimeout(() => ta.focus(), 0);
+    // focus right away so fast typing after Enter is never lost, then again once layout settles
+    ta.focus({ preventScroll: true });
+    setTimeout(() => { if (document.activeElement !== ta && ta.isConnected) ta.focus({ preventScroll: true }); }, 0);
     const fit = () => {
       let w = Math.max(120, ta.value.split('\n').reduce((m, l) => Math.max(m, l.length), 0) * o.size * this.view.s * 0.6);
       if (o.wrap) w = Math.min(w, o.wrap * this.view.s + 12);
@@ -1148,7 +1196,8 @@ export class Board {
     return {
       type: 'solid', id: uid(), kind, dims: dims || defaultDims(kind), x, y, size,
       q: DEFAULT_Q.slice(), color: color || '#ffffff', labels: false, style: 'wire', split: false,
-      section: { on: false, az: 0.8, el: 0.6, d: 0.5 }, unfold: { t: 0, target: 0 }, spin: false,
+      section: { on: false, az: 0.8, el: 0.6, d: 0.5 }, unfold: { t: 0, target: 0 }, spin: false, inscribed: false,
+      _born: (anim.kick(900), performance.now()),
     };
   }
   insertSolid(kind) {
@@ -1369,6 +1418,7 @@ export class Board {
       <button data-a="unfold" title="Unfold into a net 展开图" ${o.kind === 'sphere' ? 'disabled' : ''}>⧉ Net</button>
       <button data-a="labels" title="Vertex labels" ${curved && o.kind !== 'sphere' ? 'disabled' : ''}>A</button>
       <button data-a="style" title="Wireframe / solid">◐</button>
+      <button data-a="insphere" title="Inscribed sphere 内切球" ${['cube', 'cuboid'].includes(o.kind) ? '' : 'disabled'}>◯</button>
       <button data-a="info" title="Measurements">ⓘ</button>
       <button data-a="kind" title="Change solid">⇄</button>
       <button data-a="reset" title="Reset view">⌂</button>
@@ -1380,6 +1430,7 @@ export class Board {
       if (a !== 'spin' && a !== 'info' && a !== 'kind') this.checkpoint();
       switch (a) {
         case 'spin': o.spin = !o.spin; if (o.spin) this.anim.add(o.id); break;
+        case 'insphere': o.inscribed = !o.inscribed; break;
         case 'section': o.section.on = !o.section.on; if (!o.section.on) o.split = false; this.panelMode = o.section.on ? 'section' : null; break;
         case 'split': if (!o.section.on) { o.section.on = true; } o.split = !o.split; this.panelMode = 'section'; break;
         case 'unfold': o.unfold.target = o.unfold.target ? 0 : 1; if (o.unfold.target) { o.section.on = false; o.split = false; } this.anim.add(o.id); break;
@@ -1403,7 +1454,7 @@ export class Board {
   syncSolidBar(o) {
     const bar = this.overlay.querySelector('.objbar:not(.selbar)');
     if (!bar) return;
-    const on = { spin: o.spin, section: o.section.on, split: o.split, unfold: o.unfold.target > 0, labels: o.labels, style: o.style === 'solid', info: this.panelMode === 'info', kind: this.panelMode === 'kind' };
+    const on = { insphere: !!o.inscribed, spin: o.spin, section: o.section.on, split: o.split, unfold: o.unfold.target > 0, labels: o.labels, style: o.style === 'solid', info: this.panelMode === 'info', kind: this.panelMode === 'kind' };
     bar.querySelectorAll('[data-a]').forEach((b) => b.classList.toggle('on', !!on[b.dataset.a]));
   }
   refreshPanels(o, light) {
@@ -1475,6 +1526,7 @@ export class Board {
   buildGraphBar(o) {
     const bar = this.bar(`
       <button data-a="move" class="grip" title="Drag to move">✥</button>
+      <button data-a="panel" title="Curves &amp; parameters">☰</button>
       <button data-a="add" title="Type an equation">＋ Equation</button>
       <button data-a="keys" title="Roots, extrema, intercepts, intersections">⌖ Points</button>
       <button data-a="grid" title="Grid">#</button>
@@ -1487,10 +1539,16 @@ export class Board {
       const a = b.dataset.a;
       switch (a) {
         case 'add': {
+          if (!this.graphPanel) { this.graphPanel = true; this.refreshGraphPanel(o); bar.querySelector('[data-a="panel"]').classList.add('on'); }
           const inp = this.overlay.querySelector('.objpanel input.neweq');
           if (inp) inp.focus();
           return;
         }
+        case 'panel':
+          this.graphPanel = !this.graphPanel;
+          b.classList.toggle('on', this.graphPanel);
+          if (this.graphPanel) this.refreshGraphPanel(o); else this.panel(null);
+          return;
         case 'keys': o.keyPoints = !o.keyPoints; break;
         case 'grid': o.grid = !o.grid; break;
         case 'fit': o.view = { cx: 0, cy: 0, ppu: 0 }; break;
@@ -1510,7 +1568,9 @@ export class Board {
     bar.querySelector('[data-a="keys"]').classList.toggle('on', o.keyPoints);
     bar.querySelector('[data-a="grid"]').classList.toggle('on', o.grid);
     this.addMoveGrip(bar, o);
-    this.refreshGraphPanel(o);
+    bar.querySelector('[data-a="panel"]').classList.toggle('on', !!this.graphPanel);
+    // like the video: just the small toolbar; the curve list opens from ☰
+    if (this.graphPanel) this.refreshGraphPanel(o);
   }
   refreshGraphPanel(o, light) {
     const existing = this.overlay.querySelector('.objpanel');
@@ -1646,6 +1706,41 @@ export class Board {
       }
     });
     setTimeout(() => pop.querySelector('input').focus(), 0);
+  }
+
+  // ---------- in-graph sliders ----------
+  syncGraphSliders() {
+    const graphs = this.objects.filter((o) => o.type === 'graph' && Object.keys(o.params || {}).length);
+    const keep = new Set();
+    for (const g of graphs) {
+      keep.add(g.id);
+      let el = this.overlay.querySelector(`.gsl[data-gid="${g.id}"]`);
+      const names = Object.keys(g.params);
+      const sig = names.join(',');
+      if (!el || el.dataset.sig !== sig) {
+        if (el) el.remove();
+        el = document.createElement('div');
+        el.className = 'gsl'; el.dataset.gid = g.id; el.dataset.sig = sig;
+        el.innerHTML = names.map((p) => `<label><span>${p}=<b></b></span><input type="range" data-p="${p}"></label>`).join('');
+        el.addEventListener('pointerdown', (e) => e.stopPropagation());
+        el.addEventListener('input', (e) => {
+          const p = e.target.dataset.p; if (!p || !g.params[p]) return;
+          g.params[p].v = +e.target.value; this.dirty();
+          clearTimeout(this._gslT); this._gslT = setTimeout(() => this.changed(), 400);
+        });
+        this.overlay.appendChild(el);
+      }
+      el.querySelectorAll('input').forEach((inp) => {
+        const P = g.params[inp.dataset.p];
+        if (document.activeElement !== inp) Object.assign(inp, { min: P.min, max: P.max, step: P.step, value: P.v });
+        inp.previousElementSibling.querySelector('b').textContent = (Math.round(P.v * 10) / 10).toString();
+      });
+      const [x, y, w, h] = this.screenRect(g);
+      const vis = x + w > 0 && x < this.W && y + h > 0 && y < this.H && w > 160 && h > 90;
+      el.style.display = vis ? '' : 'none';
+      el.style.transform = `translate(${Math.round(x + w - 138)}px, ${Math.round(y + 8)}px)`;
+    }
+    this.overlay.querySelectorAll('.gsl').forEach((el) => { if (!keep.has(el.dataset.gid)) el.remove(); });
   }
 
   // ---------- radial menu ----------
