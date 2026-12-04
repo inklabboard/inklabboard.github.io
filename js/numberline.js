@@ -317,8 +317,10 @@ export function drawNumberLine(ctx, m, toScreen, s, now, born, st) {
   // equation
   if (S.eq) {
     const ef = Math.max(15, Math.min(28, G * 0.5));
-    ctx.font = `800 ${ef}px Inter, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    const topY = Y - Math.min(G * 2.6, (X1 - X0) * 0.25) - r * 2.4 - 10;
+    ctx.font = `800 ${ef}px Inter, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    // under the line, below the numbers and any backward hops (above is where the frog jumps)
+    const back = m.hops.some((h) => h.to < h.from) ? Math.min(G * 2.2, G * 1.4) + 6 : 0;
+    const topY = Y + th * 1.6 + fs + 10 + back;
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillText(S.eq, (X0 + X1) / 2 + 1, topY + 1);
     ctx.fillStyle = '#ffffff'; ctx.fillText(S.eq, (X0 + X1) / 2, topY);
   }

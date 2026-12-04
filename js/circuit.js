@@ -385,7 +385,9 @@ export function drawCircuit(ctx, m, toScreen, s, now, born) {
   }
   // batteries
   for (const c of m.cells) {
-    const dir = [Math.cos(c.dirT), Math.sin(c.dirT)];
+    let dir = [Math.cos(c.dirT), Math.sin(c.dirT)];
+    // marks and the voltage go below (or right of) the battery, whichever way the plates were drawn
+    if (dir[1] < -0.5 || (Math.abs(dir[1]) <= 0.5 && dir[0] < 0)) dir = [-dir[0], -dir[1]];
     const plate = (pl, len, w) => {
       const [x, y] = toScreen(pl.mid[0], pl.mid[1]), h = (len * s) / 2;
       ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x - dir[0] * h, y - dir[1] * h); ctx.lineTo(x + dir[0] * h, y + dir[1] * h); ctx.stroke();
@@ -403,7 +405,8 @@ export function drawCircuit(ctx, m, toScreen, s, now, born) {
     ctx.fillStyle = '#8ab8ff'; ctx.fillText('−', M1[0] + dir[0] * sideOff - o[0] * 4, M1[1] + dir[1] * sideOff - o[1] * 4);
     ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = `600 ${fs * 0.85}px Inter, system-ui, sans-serif`;
     const mx = (P1[0] + M1[0]) / 2, my = (P1[1] + M1[1]) / 2;
-    ctx.fillText(`${CELL_V} V`, mx - dir[0] * (sideOff + fs * 1.2), my - dir[1] * (sideOff + fs * 1.2));
+    // on the same side as the + / − marks, a little further out (the other side often meets the board's top pill)
+    ctx.fillText(`${CELL_V} V`, mx + dir[0] * (sideOff + fs * 1.5), my + dir[1] * (sideOff + fs * 1.5));
   }
   // bulbs
   for (const b of m.bulbs) {

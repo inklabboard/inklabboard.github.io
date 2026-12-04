@@ -1177,7 +1177,7 @@ export class Board {
         if (c) {
           this.checkpoint();
           cl.forEach((x, i) => { x.living = 'circuit'; x.circ = c.roles[i]; delete x.doodle; consumed.add(x.id); });
-          this.toast('Built a circuit ⚡ tap a wire on the left to add a switch');
+          this.toast('Circuit ⚡ tap a wire on the left for a switch');
           did = true;
           continue;
         }
@@ -1190,7 +1190,7 @@ export class Board {
           // numbers written later under the ticks still join this drawing
           const pad = Math.max(30 / this.view.s, 2.5 * (bbox(cl.find((x, i) => nl.roles[i].role === 'axis').pts).w / Math.max(2, nl.n)));
           cl.forEach((x, i) => { x.living = 'numline'; x.nl = nl.roles[i]; x.grpPad = pad; delete x.doodle; delete x.circ; consumed.add(x.id); });
-          this.toast('Made a number line 🐸 draw hops between ticks, or tap the line on the left');
+          this.toast('Number line 🐸 draw hops, or tap it on the left');
           did = true;
           continue;
         }
