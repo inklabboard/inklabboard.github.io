@@ -6,6 +6,7 @@ import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, esc
 import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
 import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
+import { recognizeCircuit } from './circuit.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
@@ -966,7 +967,7 @@ export class Board {
       for (const pc of pieces) {
         const n = { ...o, id: uid(), pts: pc };
         // a cut-up drawing is read again (it keeps its group so the group notices)
-        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle']) delete n[k];
+        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ']) delete n[k];
         out.push(n);
       }
     }
@@ -1102,7 +1103,7 @@ export class Board {
     const mem = this.objects.filter((o) => o.type === 'stroke' && o.grp === gid);
     for (const m of mem) {
       if (m.raw) m.pts = m.raw;
-      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'grp', 'grpN']) delete m[k];
+      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'grp', 'grpN']) delete m[k];
     }
     const P = this.app.playground;
     if (P && P !== this && P.objects.some((o) => o.srcGrp === gid)) {
@@ -1163,6 +1164,17 @@ export class Board {
     for (let cl of this.clusters(strokes)) {
       const gid = uid();
       groups.push({ gid, cl: cl.slice() });
+      // ---- circuits: battery + bulbs + wires (checked first: the battery symbol is very distinctive) ----
+      if (this.livingOn()) {
+        const c = recognizeCircuit(cl, this.view.s);
+        if (c) {
+          this.checkpoint();
+          cl.forEach((x, i) => { x.living = 'circuit'; x.circ = c.roles[i]; delete x.doodle; consumed.add(x.id); });
+          this.toast('Built a circuit ⚡ tap a wire on the left to add a switch');
+          did = true;
+          continue;
+        }
+      }
       // ---- math ----
       if (S.math) {
         const mathRes = this.tryMath(cl, manual);

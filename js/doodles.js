@@ -212,6 +212,8 @@ const R = {
     if (I.length > 2 || !big.closed || big.size < 0.85 * Math.max(B.w, B.h)) return null;
     const ar = big.b.w / (big.b.h || 1);
     if (ar < 1.2 || ar > 4) return null;
+    // a box's corners look like bumps too: straight-sided outlines are not clouds
+    if (rdp(big.pts, big.size * 0.035).length <= 7) return null;
     return bumps(big.pts, big.b) >= 4 ? { kind: 'cloud' } : null;
   },
 };
