@@ -176,10 +176,26 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
         if (pen) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
         pen = true;
       }
+    } else if (eq.kind === 'ineq') {
+      // shade where the inequality holds (sweeps in like the curves), boundary dashed when strict
+      const cell = 5, reach = sx + sw * prog;
+      ctx.beginPath();
+      for (let X = sx; X < reach; X += cell) for (let Y = sy; Y < sy + sh; Y += cell) {
+        env.x = fromX(X + cell / 2); env.y = fromY(Y + cell / 2);
+        const d = eq.fn(env);
+        if (Number.isFinite(d) && eq.test(d)) ctx.rect(X, Y, cell, cell);
+      }
+      ctx.save(); ctx.globalAlpha *= 0.2; ctx.fillStyle = c.color; ctx.fill(); ctx.restore();
+      ctx.beginPath();
+      if (eq.strict) ctx.setLineDash([7, 6]);
+      marching(ctx, eq.fn, env, sx, sy, sw, sh, fromX, fromY, true);
+      // label bottom-right (top-right is where the sliders live)
+      labels.push({ c, eq, X: sx + sw - 8, Y: sy + sh - 4 - 20 * labels.filter((l) => l.fixed).length, fixed: true });
     } else {
       marching(ctx, eq.fn, env, sx, sy, sw, sh, fromX, fromY);
     }
     ctx.stroke();
+    ctx.setLineDash([]);
   }
   // labels
   ctx.font = `italic ${Math.max(13, 15 * zoom)}px "Times New Roman", serif`;
@@ -249,8 +265,9 @@ function fmtTick(v, step) {
 }
 const fmt2 = (v) => fmtNum(Math.round(v * 100) / 100);
 
-function marching(ctx, F, env, sx, sy, sw, sh, fromX, fromY) {
+function marching(ctx, F, env, sx, sy, sw, sh, fromX, fromY, chain) {
   const cell = 4;
+  const segs = [];
   const nx = Math.ceil(sw / cell) + 1, ny = Math.ceil(sh / cell) + 1;
   const vals = new Float64Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -271,8 +288,33 @@ function marching(ctx, F, env, sx, sy, sw, sh, fromX, fromY) {
     const m = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
     const mn = Math.min(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
     if (m > 1e3 * (mn + 1)) continue;
-    if (pts.length >= 2) { ctx.moveTo(pts[0][0], pts[0][1]); ctx.lineTo(pts[1][0], pts[1][1]); }
-    if (pts.length === 4) { ctx.moveTo(pts[2][0], pts[2][1]); ctx.lineTo(pts[3][0], pts[3][1]); }
+    if (pts.length >= 2) segs.push([pts[0], pts[1]]);
+    if (pts.length === 4) segs.push([pts[2], pts[3]]);
+  }
+  if (!chain) { for (const [p, q] of segs) { ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); } return; }
+  // join the little cell segments into long polylines so dash patterns run continuously
+  const key = (p) => p[0].toFixed(2) + ',' + p[1].toFixed(2);
+  const at = new Map();
+  segs.forEach((sg, k) => { for (const p of sg) { const K = key(p); if (!at.has(K)) at.set(K, []); at.get(K).push(k); } });
+  const used = new Uint8Array(segs.length);
+  const extend = (line, p) => {
+    for (;;) {
+      const next = (at.get(key(p)) || []).find((k) => !used[k]);
+      if (next === undefined) return;
+      used[next] = 1;
+      const [u, v] = segs[next];
+      p = key(u) === key(p) ? v : u;
+      line.push(p);
+    }
+  };
+  for (let k = 0; k < segs.length; k++) {
+    if (used[k]) continue;
+    used[k] = 1;
+    const fwd = [segs[k][1]]; extend(fwd, segs[k][1]);
+    const back = [segs[k][0]]; extend(back, segs[k][0]);
+    const line = back.reverse().concat(fwd);
+    ctx.moveTo(line[0][0], line[0][1]);
+    for (let i = 1; i < line.length; i++) ctx.lineTo(line[i][0], line[i][1]);
   }
 }
 

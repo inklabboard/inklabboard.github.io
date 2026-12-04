@@ -31,6 +31,8 @@ class App {
 
   // ---------- persistence ----------
   load() {
+    // ?sandbox: a throwaway session that never reads or writes the saved boards
+    if (new URLSearchParams(location.search).has('sandbox')) { this.noSave = true; return this.seedDemo(); }
     try {
       const s = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!s) return this.seedDemo();

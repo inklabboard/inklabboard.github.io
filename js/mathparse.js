@@ -305,6 +305,30 @@ export function parseEquation(src) {
     const fm = s.match(/^([a-zA-Z])\s*\(\s*x\s*\)\s*=(.*)$/);
     let named = null;
     if (fm && fm[1] !== 'y') { named = fm[1]; s = 'y=' + fm[2]; }
+    // inequalities: y < 2x+1, x^2+y^2 <= 9, y ≥ |x| → shaded region
+    s = s.replace(/≤|=</g, '<=').replace(/≥|=>/g, '>=');
+    const rel = s.match(/<=|>=|<|>/g);
+    if (rel) {
+      if (rel.length > 1) throw new Error('One inequality at a time');
+      const op = rel[0];
+      const [a, b] = s.split(op);
+      if (b.includes('=') || a.includes('=')) throw new Error('Mixed = and inequality');
+      const L0 = parseExpr(a), R0 = parseExpr(b);
+      const vs = new Set([...freeVars(L0), ...freeVars(R0)]);
+      if (!vs.has('x') && !vs.has('y')) throw new Error('No x or y');
+      const L = compile(L0), R = compile(R0);
+      const test = { '<': (d) => d < 0, '<=': (d) => d <= 0, '>': (d) => d > 0, '>=': (d) => d >= 0 }[op];
+      const sym = { '<': '<', '<=': '≤', '>': '>', '>=': '≥' }[op];
+      const esc = { '<': '&lt;', '<=': '≤', '>': '&gt;', '>=': '≥' }[op];
+      return {
+        ok: true, kind: 'ineq', op, strict: op.length === 1, lhs: L0, rhs: R0,
+        fn: (e) => L(e) - R(e), test,
+        params: [...vs].filter((v) => v !== 'x' && v !== 'y').sort(),
+        text: toText(L0) + op + toText(R0),
+        html: toHTML(L0) + ' ' + esc + ' ' + toHTML(R0),
+        label: toLabel(L0) + ' ' + sym + ' ' + toLabel(R0),
+      };
+    }
     const parts = s.split('=');
     if (parts.length > 2) throw new Error('Too many "="');
     let lhs, rhs;

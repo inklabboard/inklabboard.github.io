@@ -65,20 +65,21 @@ function normalizeMath(s) {
 // find the most plausible equation inside a line of free text
 export function findEquation(line) {
   const s = normalizeMath(line);
-  if (!s.includes('=')) return null;
+  if (!/[=<>≤≥]/.test(s)) return null;
   const toks = s.split(/\s+|(?<=[:,;])|(?=[,;])/).filter(Boolean);
   let best = null;
   for (let i = 0; i < toks.length; i++) {
     for (let j = toks.length; j > i; j--) {
       const cand = toks.slice(i, j).join(' ').replace(/^[:,;]+|[:,;.]+$/g, '').trim();
-      if (!cand.includes('=') || (best && cand.length <= best.text.length)) continue;
+      if (!/[=<>≤≥]/.test(cand) || (best && cand.length <= best.text.length)) continue;
       const eq = getEq(cand);
       if (!eq.ok) continue;
       // reject "equations" that are really words glued together
       if (eq.params.length > 3 || eq.params.some((p) => p.length > 1)) continue;
       // short letter groups like mx, bx, kx are coefficient·variable, not English words
+      if (/^[<>≤≥]|[<>≤≥=]$/.test(cand)) continue;
       const mathy = (w) => /^(sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan|[xy]+)$/i.test(w) || /^[a-z]x$/.test(w);
-      if (cand.split(/[\s+\-*/^()=]+/).some((w) => /^[a-z]{2,}$/i.test(w) && !mathy(w))) continue;
+      if (cand.split(/[\s+\-*/^()=<>≤≥]+/).some((w) => /^[a-z]{2,}$/i.test(w) && !mathy(w))) continue;
       if (/[a-z]{4,}/i.test(cand.replace(/sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan/gi, ''))) continue;
       if (!/[xy]/.test(cand.replace(/exp/g, ''))) continue;
       best = { text: cand, eq };
@@ -131,11 +132,23 @@ export class Follower {
       const found = findEquation(part);
       if (found) srcs.push(found.text);
     }
-    if (!srcs.length && !findSolid(line)) for (const [re, eq] of CONCEPTS) if (re.test(line)) { srcs.push(eq); break; }
+    let sample = false;
+    if (!srcs.length && !findSolid(line)) for (const [re, eq] of CONCEPTS) if (re.test(line)) { srcs.push(eq); sample = true; break; }
     for (const src of srcs) {
       const g = this.graph();
+      // a topic heading ("Linear functions") shows a sample curve until real equations arrive
+      if (!sample && g.curves.some((c) => c.sample)) {
+        const gone = new Set(g.curves.filter((c) => c.sample).map((c) => c.id));
+        g.curves = g.curves.filter((c) => !c.sample); syncParams(g);
+        for (const n of this.app.notes.objects) {
+          if (!n.link) continue;
+          n.link.curves = n.link.curves.filter((k) => !gone.has(k.c));
+          if (!n.link.curves.length && !n.link.solids.length) delete n.link;
+        }
+      }
       const c = addCurve(g, src);
       if (c) {
+        if (sample) c.sample = true;
         link.curves.push({ g: g.id, c: c.id });
         link.color = link.color || c.color;
         made = g;
