@@ -1,9 +1,9 @@
 // Offline cache for the app shell (works on GitHub Pages under any sub-path).
-const CACHE = 'inklab-v15';
+const CACHE = 'inklab-v16';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/board.js', 'js/follow.js', 'js/living.js', 'js/doodles.js',
-  'js/circuit.js', 'js/numberline.js', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
+  'js/circuit.js', 'js/numberline.js', 'js/topics.js', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
@@ -14,6 +14,7 @@ self.addEventListener('activate', (e) => {
 // network first (so updates show up), cache as fallback
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).origin !== self.location.origin) return; // pictures / Wikipedia: straight to the network
   e.respondWith(
     fetch(e.request).then((r) => {
       const copy = r.clone();

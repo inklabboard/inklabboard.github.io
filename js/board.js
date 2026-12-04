@@ -334,6 +334,9 @@ export class Board {
     }
     // living drawings from the notes (playground only)
     if (L) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); L.draw(ctx); ctx.restore(); }
+    // picture cards for people, places, events… named in the notes
+    const T = this.role === 'playground' && this.app.topics;
+    if (T) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); T.draw(ctx); ctx.restore(); }
     // live stroke
     if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
     // lasso
@@ -380,7 +383,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || (L && L.active())) this.dirty();
+    if (this.anim.size || anim.active() || (L && L.active()) || (T && T.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -663,6 +666,8 @@ export class Board {
     this.downAt = { X, Y, wx, wy, t: performance.now() };
     if (e.button === 1 || this.spaceDown || this.tool === 'hand' || e.button === 2) { this.mode = 'pan'; this.canvas.style.cursor = 'grabbing'; return; }
 
+    // picture cards can be dragged, opened and closed
+    if (this.role === 'playground' && this.app.topics && this.tool !== 'hand' && this.app.topics.grab(X, Y)) { this.mode = 'topic'; return; }
     // living drawings on the playground can be grabbed and thrown
     if (this.role === 'playground' && !['eraser', 'text', 'hand'].includes(this.tool) && this.app.living && this.app.living.grab(wx, wy)) { this.mode = 'living'; return; }
     // object interaction (smart pen / select / touch)
@@ -747,6 +752,7 @@ export class Board {
       }
       case 'lasso': this.lasso.push([wx, wy]); this.dirty(); return;
       case 'living': this.app.living.drag(wx, wy); return;
+      case 'topic': this.app.topics.move(X, Y); return;
       case 'erase': this.eraseAt(wx, wy); return;
       case 'selmove': {
         const d = this.dragSel;
@@ -784,6 +790,7 @@ export class Board {
       }
       case 'lasso': this.finishLasso(); break;
       case 'living': this.app.living.release(); break;
+      case 'topic': this.app.topics.release(); break;
       case 'erase': if (!this.erasedAny) this.stacks()[0].pop(); else this.changed(); break;
       case 'selmove': this.commitSelDrag(); break;
       case 'interact': this.endInteract(); break;

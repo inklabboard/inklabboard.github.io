@@ -6,12 +6,13 @@ import { loadTemplates, addUserSample, getUserSamples, clearUserSamples, recogni
 import { escapeHtml } from './util.js';
 import { Follower } from './follow.js';
 import { Living } from './living.js';
+import { Topics } from './topics.js';
 
 const KEY = 'inklab.state.v1';
 
 class App {
   constructor() {
-    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100, living: true };
+    this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100, living: true, topics: true };
     this.layout = 'notes';
     const wrap = document.getElementById('boards');
     this.follow = new Follower(this);
@@ -22,11 +23,13 @@ class App {
     this.boards[0].el.style.order = 2; this.boards[1].el.style.order = 3;
     this.current = this.notes;
     this.living = new Living(this);
+    this.topics = new Topics(this);
     this.load();
     this.applyLayout();
     this.bindTop();
     this.bindKeys();
     loadTemplates();
+    this.topics.changed();
     window.addEventListener('beforeunload', () => this.saveNow());
     // start as two blank boards; help is on the ? button
   }
@@ -54,6 +57,7 @@ class App {
   changed(board) {
     if (board === this.notes && this.notes.checkGroups) this.notes.checkGroups();
     if (this.living && (board === this.notes || board === this.playground)) this.living.changed();
+    if (this.topics && board === this.notes) this.topics.changed();
     if (this.layout === 'sync') this.boards.forEach((b) => b !== board && (b.dirty(), b.syncUI()));
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => this.saveNow(), 600);
@@ -172,6 +176,7 @@ class App {
       <label class="tog"><input type="checkbox" data-s="shapes" ${s.shapes ? 'checked' : ''}> Rough shapes → clean shapes (circle, rectangle, triangle, line…)</label>
       <label class="tog"><input type="checkbox" data-s="shapesPen" ${s.shapesPen ? 'checked' : ''}> Also clean up shapes drawn with the plain Pen</label>
       <label class="tog"><input type="checkbox" data-s="living" ${s.living !== false ? 'checked' : ''}> Living drawings: shapes drawn in your notes come alive in the playground</label>
+      <label class="tog"><input type="checkbox" data-s="topics" ${s.topics !== false ? 'checked' : ''}> Pictures: people, places, events and things you type get a picture card (looks them up on Wikipedia)</label>
       <label class="rng">Recognize after a pause of <input type="range" min="500" max="3000" step="100" data-s="delay" value="${s.delay}"> <b>${(s.delay / 1000).toFixed(1)} s</b></label>
       <h3>Handwriting</h3>
       <p class="muted">${getUserSamples().length} personal samples saved. Teaching a few of your own symbols makes recognition much more accurate.</p>
@@ -184,6 +189,7 @@ class App {
       if (!k) return;
       s[k] = e.target.type === 'checkbox' ? e.target.checked : +e.target.value;
       if (k === 'delay') e.target.nextElementSibling.textContent = (s.delay / 1000).toFixed(1) + ' s';
+      if (k === 'topics' && this.topics) { this.topics.scan(); this.playground.dirty(); }
       if (k === 'living' && this.living) { if (!s.living) this.living.reset(); this.living.changed(); }
       this.saveNow();
     });
@@ -229,6 +235,7 @@ class App {
         <div><h3>✍ Write an equation</h3><p>Write <i>y = x² − 3</i> or <i>y = A sin x + B</i>. Pause for a second and it is graphed. Letters like A, B, k become sliders you can animate ▶. Several lines go on the same graph. Inequalities like <i>y &lt; 2x + 1</i> shade their region. Tap the green label to correct what was recognized.</p></div>
         <div><h3>🧊 Sketch a solid</h3><p>Draw a cube, a cuboid, a prism, a pyramid, a cylinder (two ellipses + sides), a cone or a sphere. It becomes a 3D model. Drag to rotate, flick to spin.</p></div>
         <div><h3>◩ Slice it</h3><p>Section shows a cutting plane and the cross-section in blue, with its true shape and angles beside the solid (triangle → hexagon). Or press ⦁ Points and tap three spots on the edges: the cut goes through them. Drag the pink dot to slide the plane. ✂ splits the solid, ⧉ unfolds it into a net.</p></div>
+        <div><h3>🖼️ Pictures for what you talk about</h3><p>Type about a person, place, event, animal, planet, invention or anything else in your notes (a short line like "Marie Curie" or "volcanoes", or names inside a sentence like "Napoleon lost the Battle of Waterloo") and a picture card appears on the left. The picture is sketched in pencil, then fills with colour. People show when they lived, places get a pin on a world map, events their dates, and when two or more have dates they line up on a timeline. Drag a card, tap it to read more, or tap × to hide it. Delete the words and the card goes away. Cards come from Wikipedia and Wikimedia Commons, so they need an internet connection; only the topic words are looked up. Turn them off in Settings.</p></div>
         <div><h3>🌱 Living drawings</h3><p>In the Notes layout, draw in your notes and it comes alive on the left. Circles, boxes and triangles become real objects that fall, roll and stack. Lines and curves become ramps and hills. Draw a box with two circles on its edge and you get a car on wheels. Arrows between shapes make a diagram with flowing dots (water cycle, food chain, flowchart), and writing inside a shape becomes its label. An arrow from a ball into empty space launches it and draws its path. Quick doodles become polished, living versions: a stick figure walks and waves, a sun shines, a house smokes, a tree sways, and smileys, flowers, hearts, stars and clouds work too. Draw a circuit (a battery as the two-line symbol, a long line for + and a short one for −, circles for bulbs, and wires) and the current really flows: bulbs in series share it and glow dimmer, bulbs on their own branch stay bright, a bare wire across the battery is a short circuit, and a gap is an open circuit. Tap a wire on the left to add a switch, tap it again to close it. Draw a level line with tick marks and it becomes a number line: write numbers under the ticks to set the scale, draw arcs between ticks as hops and a frog acts them out while the equation builds (2 + 3 − 1 = 4), put dots on it to mark values, or tap the line on the left to send the frog there. Change a drawing on the right (add to it, erase part of it, undo) and its old reading is undone and it is read again. Grab anything on the left and throw it. The pill at the top has pause, a nudge, Earth / Moon / Space gravity and reset.</p></div>
         <div><h3>▢ Clean shapes</h3><p>A single large circle, rectangle, triangle or line drawn with the Smart pen snaps to a neat shape.</p></div>
         <div><h3>🖐 Navigate</h3><p>Wheel / pinch to zoom, two fingers / space-drag / right-drag to pan. Scroll over a graph to zoom the graph. Shift-drag a graph or solid to move it.</p></div>

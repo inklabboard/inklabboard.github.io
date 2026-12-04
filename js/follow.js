@@ -52,6 +52,8 @@ const NET_WORD = /\bnets?\b|unfold|展开/i;
 const SPLIT_WORD = /\bsplit\b|cut\s+(it\s+)?(in\s+)?(half|two|apart)|separate|分割|切开|分开/i;
 const SPIN_WORD = /\bspin|rotat|turn\s+it|旋转/i;
 const INFO_WORD = /volume|surface\s+area|euler|vertices|edges|faces|体积|表面积|顶点|棱|面数/i;
+// lines the follower turns into graphs / solids are not looked up as picture topics
+export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) => x[0]), SECTION_WORD, NET_WORD, SPLIT_WORD, SPIN_WORD, INFO_WORD];
 
 const LINK_COLORS = ['#3ddc97', '#4aa3ff', '#ffd23f', '#ff9f43', '#c08bff', '#ff7ac6'];
 
