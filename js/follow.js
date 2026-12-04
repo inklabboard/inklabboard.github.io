@@ -173,6 +173,7 @@ export class Follower {
       let acted = false;
       if (SECTION_WORD.test(line) || (!kind && SECTION_SHAPES.some(([, re]) => re.test(line)) && /section|截/i.test(line))) {
         target.section.on = true;
+        target.secPts = [];
         target.unfold.target = 0;
         for (const [k, re] of SECTION_SHAPES) {
           if (re.test(line)) { const pr = findSectionPreset(g.P, k); if (pr) Object.assign(target.section, pr); break; }

@@ -476,6 +476,7 @@ export class Board {
     const res = drawSolid(ctx, { ...o, color: ink }, g, cx, cy, S);
     ctx.restore();
     o._sec = res.sec;
+    o._proj = res.proj || null;
     const unfolded = o.unfold && o.unfold.t > 0.001;
     if (o.inscribed && res.proj && !unfolded && !o.split) drawInscribedSphere(ctx, g.P, res.proj, S);
     // selected polyhedron: white vertex dots, like the video
@@ -485,11 +486,22 @@ export class Board {
       for (const v of g.P.V) { const p = res.proj(v); ctx.beginPath(); ctx.arc(p.x, p.y, 3.4, 0, 7); ctx.fill(); }
       ctx.restore();
     }
+    // points tapped on the edges (pink, like the video)
+    if (o.secPts && o.secPts.length && res.proj && !unfolded && !o.split && (this.ptsFor === o.id || o.section.on)) {
+      ctx.save();
+      for (const v of o.secPts) {
+        const p = res.proj(v);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, 7);
+        ctx.fillStyle = '#ff4f8b'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (o.section && o.section.on) { if (!o._secOnAt) { o._secOnAt = performance.now(); anim.kick(900); } }
     else o._secOnAt = 0;
     // section handle + true shape
     if (res.sec && res.sec.poly && !(o.unfold && o.unfold.t > 0.001)) {
-      if (!o.split) {
+      if (!o.split && !(o.secPts && o.secPts.length === 3)) {
         const c = res.sec.poly.poly.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map((v) => v / res.sec.poly.poly.length);
         const p = res.proj(c);
         o._handle = [p.x, p.y];
@@ -1218,6 +1230,7 @@ export class Board {
     if (o.type === 'tag' || o.type === 'text') { this.inter.kind = 'click'; return; }
     this.setActive(o.id);
     if (o.type === 'solid') {
+      if (this.ptsFor === o.id && this.tapEdge(o, X, Y)) { this.inter.kind = 'tap'; return; }
       if (o._handle && Math.hypot(X - o._handle[0], Y - o._handle[1]) < 16) this.inter.kind = 'section';
       else if (e.shiftKey) this.inter.kind = 'move';
       else this.inter.kind = 'rotate';
@@ -1227,6 +1240,52 @@ export class Board {
       const [sx, sy, sw, sh] = this.screenRect(o);
       if (X > sx + sw - 18 && Y > sy + sh - 18) this.inter.kind = 'gresize';
     }
+  }
+  // points mode: a tap near an edge drops a point there; three points define the cutting plane
+  tapEdge(o, X, Y) {
+    const proj = o._proj, g = this.geom(o), P = g.P;
+    if (!proj || P.smooth) return false;
+    const V = P.V, pv = V.map(proj);
+    let best = null;
+    const seen = new Set();
+    for (const f of P.F) for (let i = 0; i < f.length; i++) {
+      const a = f[i], b = f[(i + 1) % f.length], k = a < b ? a + ',' + b : b + ',' + a;
+      if (seen.has(k)) continue; seen.add(k);
+      const A = pv[a], B = pv[b], dx = B.x - A.x, dy = B.y - A.y, L2 = dx * dx + dy * dy || 1;
+      let t = Math.max(0, Math.min(1, ((X - A.x) * dx + (Y - A.y) * dy) / L2));
+      const d = Math.hypot(A.x + dx * t - X, A.y + dy * t - Y);
+      if (d < 14 && (!best || d < best.d)) best = { d, a, b, t };
+    }
+    if (!best) return false;
+    // snap to vertices, midpoints and thirds: the points textbook problems use
+    for (const s of [0, 1 / 3, 0.5, 2 / 3, 1]) if (Math.abs(best.t - s) < 0.06) { best.t = s; break; }
+    const pt = V[best.a].map((c, i) => c + (V[best.b][i] - c) * best.t);
+    this.checkpoint();
+    if (!o.secPts || o.secPts.length >= 3) o.secPts = [];
+    if (o.secPts.some((q) => Math.hypot(q[0] - pt[0], q[1] - pt[1], q[2] - pt[2]) < 1e-6)) return true;
+    o.secPts.push(pt);
+    if (o.secPts.length === 3) {
+      const [p1, p2, p3] = o.secPts;
+      const u = p2.map((c, i) => c - p1[i]), w = p3.map((c, i) => c - p1[i]);
+      let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      const L = Math.hypot(...n);
+      if (L < 1e-9) { o.secPts.pop(); this.toast('Those points are in a line — pick a point off that line'); return true; }
+      n = n.map((c) => c / L);
+      const el = Math.asin(Math.max(-1, Math.min(1, n[1]))), az = Math.atan2(n[2], n[0]);
+      const d = n[0] * p1[0] + n[1] * p1[1] + n[2] * p1[2];
+      let lo = Infinity, hi = -Infinity;
+      for (const v of V) { const q = n[0] * v[0] + n[1] * v[1] + n[2] * v[2]; lo = Math.min(lo, q); hi = Math.max(hi, q); }
+      Object.assign(o.section, { on: true, az, el, d: hi - lo > 1e-9 ? (d - lo) / (hi - lo) : 0.5 });
+      o.split = false; o.unfold.target = 0;
+      o._secOnAt = 0; // replay the slide-out
+      // like the video: no settings panel, just the section and its true shape beside the solid
+      this.panelMode = null;
+      if (this.role === 'playground') { this.wantPanel = 'none'; this.app.follow.arrange(o); return true; }
+      this.refreshPanels(o);
+    }
+    this.syncSolidBar(o);
+    this.dirty(); this.changed();
+    return true;
   }
   updateInteract(X, Y, lx, ly, wx, wy) {
     const it = this.inter;
@@ -1243,6 +1302,7 @@ export class Board {
         break;
       }
       case 'section': {
+        o.secPts = [];
         const n = o._normalScreen || [0, -1];
         const L = Math.hypot(...n) || 1;
         const along = (dx * n[0] + dy * n[1]) / L;
@@ -1404,6 +1464,7 @@ export class Board {
       <button data-a="move" class="grip" title="Drag to move">✥</button>
       <button data-a="spin" title="Auto-rotate">⟳</button>
       <button data-a="section" title="Cross-section 截面">◩ Section</button>
+      <button data-a="pts" title="Tap 3 points on the edges to cut through them 取点截面" ${curved ? 'disabled' : ''}>⦁ Points</button>
       <button data-a="split" title="Split along the section plane">✂</button>
       <button data-a="unfold" title="Unfold into a net 展开图" ${o.kind === 'sphere' ? 'disabled' : ''}>⧉ Net</button>
       <button data-a="labels" title="Vertex labels" ${curved && o.kind !== 'sphere' ? 'disabled' : ''}>A</button>
@@ -1421,7 +1482,11 @@ export class Board {
       switch (a) {
         case 'spin': o.spin = !o.spin; if (o.spin) this.anim.add(o.id); break;
         case 'insphere': o.inscribed = !o.inscribed; break;
-        case 'section': o.section.on = !o.section.on; if (!o.section.on) o.split = false; this.panelMode = o.section.on ? 'section' : null; break;
+        case 'section': o.section.on = !o.section.on; o.secPts = []; if (!o.section.on) o.split = false; this.panelMode = o.section.on ? 'section' : null; break;
+        case 'pts':
+          this.ptsFor = this.ptsFor === o.id ? null : o.id;
+          if (this.ptsFor) { o.secPts = []; o.spin = false; o.unfold.target = 0; this.toast('Tap three points on the edges — the section goes through them'); }
+          break;
         case 'split': if (!o.section.on) { o.section.on = true; } o.split = !o.split; this.panelMode = 'section'; break;
         case 'unfold': o.unfold.target = o.unfold.target ? 0 : 1; if (o.unfold.target) { o.section.on = false; o.split = false; } this.anim.add(o.id); break;
         case 'labels': o.labels = !o.labels; break;
@@ -1436,7 +1501,9 @@ export class Board {
       this.changed();
     });
     this.addMoveGrip(bar, o);
-    this.panelMode = this.wantPanel === 'none' ? null : this.wantPanel || (o.section.on ? 'section' : null);
+    // the section panel opens by itself only for hand-made sections on a normal board; the playground stays clean like the video
+    const autoSec = o.section.on && this.role !== 'playground' && !(o.secPts && o.secPts.length === 3);
+    this.panelMode = this.wantPanel === 'none' ? null : this.wantPanel || (autoSec ? 'section' : null);
     this.wantPanel = null;
     this.syncSolidBar(o);
     this.refreshPanels(o);
@@ -1444,7 +1511,7 @@ export class Board {
   syncSolidBar(o) {
     const bar = this.overlay.querySelector('.objbar:not(.selbar)');
     if (!bar) return;
-    const on = { insphere: !!o.inscribed, spin: o.spin, section: o.section.on, split: o.split, unfold: o.unfold.target > 0, labels: o.labels, style: o.style === 'solid', info: this.panelMode === 'info', kind: this.panelMode === 'kind' };
+    const on = { pts: this.ptsFor === o.id, insphere: !!o.inscribed, spin: o.spin, section: o.section.on, split: o.split, unfold: o.unfold.target > 0, labels: o.labels, style: o.style === 'solid', info: this.panelMode === 'info', kind: this.panelMode === 'kind' };
     bar.querySelectorAll('[data-a]').forEach((b) => b.classList.toggle('on', !!on[b.dataset.a]));
   }
   refreshPanels(o, light) {
@@ -1486,8 +1553,8 @@ export class Board {
     p.dataset.mode = mode;
     p.addEventListener('input', (e) => {
       const t = e.target;
-      if (t.dataset.k) { o.section[t.dataset.k] = +t.value; this.dirty(); this.refreshPanels(o); }
-      if (t.dataset.dim) { o.dims[t.dataset.dim] = +t.value; t.nextElementSibling.textContent = t.value; this.dirty(); }
+      if (t.dataset.k) { o.secPts = []; o.section[t.dataset.k] = +t.value; this.dirty(); this.refreshPanels(o); }
+      if (t.dataset.dim) { o.secPts = []; o.dims[t.dataset.dim] = +t.value; t.nextElementSibling.textContent = t.value; this.dirty(); }
     });
     p.addEventListener('change', () => this.changed());
     p.addEventListener('click', (e) => {
@@ -1496,6 +1563,7 @@ export class Board {
       if (b.dataset.preset) {
         this.checkpoint();
         const k = b.dataset.preset;
+        o.secPts = [];
         if (k === 'h') Object.assign(o.section, { el: Math.PI / 2, az: 0, d: 0.5 });
         else if (k === 'v') Object.assign(o.section, { el: 0, az: 0, d: 0.5 });
         else Object.assign(o.section, findSectionPreset(g.P, +k));
@@ -1505,6 +1573,7 @@ export class Board {
       if (b.dataset.kind) {
         this.checkpoint();
         o.kind = b.dataset.kind;
+        o.secPts = [];
         o.dims = defaultDims(o.kind);
         o.unfold = { t: 0, target: 0 };
         this.setActive(o.id, true);
