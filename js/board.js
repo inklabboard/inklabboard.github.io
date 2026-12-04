@@ -1634,6 +1634,9 @@ export class Board {
       // the tip is the point farthest from where the pen started
       let ti = 0, far = -1;
       for (let i = 0; i < pts.length; i++) { const d = dist(pts[i], pts[0]); if (d > far) { far = d; ti = i; } }
+      // the pen may come back to the tip between barbs: the shaft ends the first time it gets there
+      const tipR = Math.max(8 / vs, far * 0.05);
+      for (let i = 0; i < ti; i++) if (dist(pts[i], pts[ti]) < tipR) { ti = i; break; }
       if (ti > pts.length - 4 || ti < 3) continue;
       const shaftL = pathLength(pts.slice(0, ti + 1)), tail = pts.slice(ti), tailL = pathLength(tail);
       const reach = Math.max(...tail.map((p) => dist(p, pts[ti])));
