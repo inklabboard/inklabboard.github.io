@@ -16,7 +16,13 @@ const NAMES = [...Object.keys(FUNCS), 'pi'].sort((a, b) => b.length - a.length);
 function tokenize(src) {
   const s = src.replace(/\s+/g, '')
     .replace(/[×·∙*]/g, '*').replace(/[÷]/g, '/').replace(/[−–—]/g, '-')
-    .replace(/²/g, '^2').replace(/³/g, '^3').replace(/∛/g, 'cbrt').replace(/√/g, 'sqrt').replace(/½/g, '(1/2)');
+    .replace(/²/g, '^2').replace(/³/g, '^3').replace(/∛/g, 'cbrt').replace(/√/g, 'sqrt').replace(/½/g, '(1/2)')
+    .replace(/∑/g, 'Σ');
+  // in an integral, "dx" closes it (no function name has a d in it)
+  const S = s.includes('∫') ? s.replace(/d([a-z])(?![a-zA-Z(])/g, '§$1') : s;
+  return lex(S);
+}
+function lex(s) {
   const toks = [];
   let i = 0;
   while (i < s.length) {
@@ -33,7 +39,10 @@ function tokenize(src) {
       while (j < s.length && /[a-zA-Zπθ]/.test(s[j])) j++;
       splitIdent(s.slice(i, j)).forEach((n) => toks.push(n));
       i = j;
-    } else if ('+-*/^=(),|!'.includes(c)) {
+    } else if (c === '∫') { toks.push({ t: 'int' }); i++; }
+    else if (c === 'Σ') { toks.push({ t: 'sum' }); i++; }
+    else if (c === '§') { toks.push({ t: 'dvar', n: s[i + 1] }); i += 2; }
+    else if ('+-*/^=(),|!'.includes(c)) {
       toks.push({ t: c });
       i++;
     } else if (c === '[' || c === '{') { toks.push({ t: '(' }); i++; }
@@ -72,7 +81,7 @@ class Parser {
     this.i++;
     return tok;
   }
-  startsPrimary(tok) { return tok && ['num', 'var', 'const', 'fn', '('].includes(tok.t); }
+  startsPrimary(tok) { return tok && ['num', 'var', 'const', 'fn', '(', 'int', 'sum'].includes(tok.t); }
   expr() {
     let a = this.term();
     while (this.peek() && (this.peek().t === '+' || this.peek().t === '-')) {
@@ -137,6 +146,37 @@ class Parser {
       return exp ? { k: 'pow', a: f, b: exp } : f;
     }
     if (tok.t === '(') { this.eat('('); const e = this.expr(); this.eat(')'); return { k: 'paren', a: e }; }
+    // ∫ f dx: the area under f from 0 to x, drawn as a curve of its own
+    if (tok.t === 'int') {
+      this.eat();
+      if (!this.peek() || this.peek().t === 'dvar') throw new Error('∫ needs something to integrate, like ∫ x^2 dx');
+      const a0 = this.expr(), a = a0.k === 'paren' ? a0.a : a0;
+      let v = 'x';
+      if (this.peek() && this.peek().t === 'dvar') v = this.eat().n;
+      return { k: 'int', a, v };
+    }
+    // Σ(term, n, from, to)
+    if (tok.t === 'sum') {
+      this.eat();
+      const bad = () => new Error('Σ needs what to add and a range, like Σ(n^2, n, 1, 10)');
+      if (!this.peek() || this.peek().t !== '(') throw bad();
+      this.eat('(');
+      const a = this.expr();
+      if (!this.peek() || this.peek().t !== ',') throw bad();
+      this.eat(',');
+      const vt = this.peek();
+      if (!vt || vt.t !== 'var') throw bad();
+      this.eat();
+      if (!this.peek() || this.peek().t !== ',') throw bad();
+      this.eat(',');
+      const lo = this.expr();
+      if (!this.peek() || this.peek().t !== ',') throw bad();
+      this.eat(',');
+      const hi = this.expr();
+      this.eat(')');
+      return { k: 'sum', a, v: vt.n, lo, hi };
+    }
+    if (tok.t === 'dvar') throw new Error('"d' + tok.n + '" needs a ∫ before it');
     if (tok.t === '|') {
       this.eat('|'); this.absOpen++;
       const e = this.expr();
@@ -198,12 +238,44 @@ export function compile(node) {
       const f = node.n === 'fact' ? fact : FUNCS[node.n];
       return (e) => f(a(e));
     }
+    case 'int': {
+      // Simpson's rule from 0 to x: smooth enough to draw, quick enough for every pixel of a graph
+      const f = compile(node.a), v = node.v;
+      return (e) => {
+        const X = e[v];
+        if (!Number.isFinite(X)) return NaN;
+        if (X === 0) return 0;
+        const N = 48, h = X / N, env = { ...e };
+        let sum = 0;
+        for (let i = 0; i <= N; i++) { env[v] = i * h; sum += (i === 0 || i === N ? 1 : i % 2 ? 4 : 2) * f(env); }
+        return (sum * h) / 3;
+      };
+    }
+    case 'sum': {
+      const f = compile(node.a), lo = compile(node.lo), hi = compile(node.hi), v = node.v;
+      return (e) => {
+        const a = Math.ceil(lo(e) - 1e-9), b = Math.floor(hi(e) + 1e-9);
+        if (!Number.isFinite(a) || !Number.isFinite(b) || b - a > 100000) return NaN;
+        const env = { ...e };
+        let s = 0;
+        for (let k = a; k <= b; k++) { env[v] = k; s += f(env); }
+        return s;
+      };
+    }
   }
   throw new Error('bad node');
 }
 
 export function freeVars(node, set = new Set()) {
   if (!node) return set;
+  if (node.k === 'sum') {
+    const inner = freeVars(node.a);
+    inner.delete(node.v);
+    inner.forEach((x) => set.add(x));
+    freeVars(node.lo, set); freeVars(node.hi, set);
+    return set;
+  }
+  if (node.k === 'int') { freeVars(node.a, set); set.add(node.v); return set; }
   if (node.k === 'var') set.add(node.n);
   if (node.a) freeVars(node.a, set);
   if (node.b) freeVars(node.b, set);
@@ -221,6 +293,8 @@ export function toText(n) {
     case 'neg': return '-' + wrapT(n.a, 3);
     case 'pow': return wrapT(n.a, 4) + '^' + wrapT(n.b, 4);
     case 'fn': return n.n === 'fact' ? wrapT(n.a, 4) + '!' : n.n + '(' + toText(n.a) + ')';
+    case 'int': return '∫(' + toText(n.a) + ')d' + n.v;
+    case 'sum': return 'Σ(' + toText(n.a) + ',' + n.v + ',' + toText(n.lo) + ',' + toText(n.hi) + ')';
     case 'bin': {
       const p = PREC[n.op];
       const l = wrapT(n.a, p), r = wrapT(n.b, n.op === '-' || n.op === '/' ? p + 0.5 : p);
@@ -267,6 +341,8 @@ export function toHTML(n) {
       if (n.n === 'sqrt') return '√<span class="ovl">' + toHTML(n.a) + '</span>';
       if (n.n === 'abs') return '|' + toHTML(n.a) + '|';
       return n.n + (simpleArg(n.a) ? ' ' + toHTML(n.a) : '(' + toHTML(n.a) + ')');
+    case 'int': return '∫ ' + toHTML(n.a) + ' <i>d' + n.v + '</i>';
+    case 'sum': return 'Σ(' + toHTML(n.a) + ', <i>' + n.v + '</i> = ' + toHTML(n.lo) + '…' + toHTML(n.hi) + ')';
     case 'bin': {
       const p = PREC[n.op];
       const l = wrapH(n.a, p), r = wrapH(n.b, n.op === '-' || n.op === '/' ? p + 0.5 : p);

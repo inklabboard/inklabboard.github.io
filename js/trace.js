@@ -9,7 +9,7 @@ const N8 = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]
 
 // src: a canvas (any size, any colours). skip: boxes {x0,y0,x1,y1} in src pixels to leave out (text already read).
 // returns { strokes: [[[x,y],…],…] in src pixels, photo }
-export function traceImage(src, { maxSide = 800, skip = [] } = {}) {
+export function traceImage(src, { maxSide = 800, skip = [], color = null } = {}) {
   const s = Math.min(1, maxSide / Math.max(src.width, src.height));
   const W = Math.max(8, Math.round(src.width * s)), H = Math.max(8, Math.round(src.height * s));
   const cv = document.createElement('canvas');
@@ -42,6 +42,7 @@ export function traceImage(src, { maxSide = 800, skip = [] } = {}) {
     ink = new Uint8Array(W * H);
     let n = 0;
     for (let i = 0; i < W * H; i++) if (g[i] < M[i] - C && g[i] < 200) { ink[i] = 1; n++; }
+    n -= dropFrame(ink, W, H);
     if (n / (W * H) < 0.1) break;
     photo = true; C *= 1.6;
   }
@@ -70,12 +71,17 @@ export function traceImage(src, { maxSide = 800, skip = [] } = {}) {
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (t[y * W + x]) for (const [dx, dy] of N8) ink[(y + dy) * W + x + dx] = 1;
   }
   const nInk = ink.reduce((a, v) => a + v, 0);
+  const fat = ink.slice();
   thin(ink, W, H);
   const nThin = ink.reduce((a, v) => a + v, 0);
-  const walked = walk(ink, W, H);
+  const walked = walk(ink, W, H, fat);
   const strokes = walked
     .map((st) => smooth(st))
     .filter((st) => len(st) >= Math.max(4, Math.max(W, H) / 80) || st.length === 1);
+  // a photo of a board or a page: its frame and the page edge are not part of the drawing
+  const edge = Math.max(W, H) * 0.06;
+  const framed = (st) => st.filter(([x, y]) => x < edge || y < edge || x > W - edge || y > H - edge).length > st.length * 0.7 && len(st) > Math.max(W, H) * 0.15;
+  for (let i = strokes.length - 1; i >= 0; i--) if (framed(strokes[i])) strokes.splice(i, 1);
   // a photo gives many little outlines: keep the longest
   strokes.sort((a, b) => len(b) - len(a));
   const keep = (photo ? strokes.filter((st) => len(st) > Math.max(W, H) / 12) : strokes).slice(0, photo ? 60 : 260);
@@ -86,7 +92,24 @@ export function traceImage(src, { maxSide = 800, skip = [] } = {}) {
   }
   // left to right, the order a word is written in (each line is read on its own later)
   keep.sort((a, b) => bb(a).x0 - bb(b).x0);
-  return { strokes: keep.map((st) => st.map(([x, y]) => [x / s, y / s])), photo, W: src.width, H: src.height, stats: { nInk, nThin, walked: walked.map((w) => w.length) } };
+  // the colour of each line, from the colour picture (the middle of the ink, where it is truest)
+  let colors = null;
+  if (color) {
+    const cc = document.createElement('canvas');
+    cc.width = W; cc.height = H;
+    const cx = cc.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(color, 0, 0, W, H);
+    const cd = cx.getImageData(0, 0, W, H).data;
+    colors = keep.map((st) => {
+      let r = 0, g = 0, b = 0, n = 0;
+      for (const [x, y] of st) {
+        const i = (Math.min(H - 1, Math.max(0, Math.round(y))) * W + Math.min(W - 1, Math.max(0, Math.round(x)))) * 4;
+        r += cd[i]; g += cd[i + 1]; b += cd[i + 2]; n++;
+      }
+      return n ? [r / n, g / n, b / n] : null;
+    });
+  }
+  return { strokes: keep.map((st) => st.map(([x, y]) => [x / s, y / s])), colors, photo, W: src.width, H: src.height, stats: { nInk, nThin, walked: walked.map((w) => w.length) } };
 }
 
 const len = (st) => { let L = 0; for (let i = 1; i < st.length; i++) L += Math.hypot(st[i][0] - st[i - 1][0], st[i][1] - st[i - 1][1]); return L; };
@@ -116,7 +139,7 @@ function thin(a, W, H) {
   }
 }
 
-function walk(a, W, H) {
+function walk(a, W, H, fat) {
   const seen = new Uint8Array(W * H);
   const nb = (i) => {
     const x = i % W, y = (i - x) / W, out = [];
@@ -167,7 +190,57 @@ function walk(a, W, H) {
   for (const st of all) if (st.length >= SC) for (const [x, y] of st) long.add(y * W + x);
   const R2 = [];
   for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) R2.push(dy * W + dx);
-  return all.filter((st) => st.length >= SC || !st.some(([x, y]) => R2.some((o) => long.has(y * W + x + o))));
+  let kept = all.filter((st) => st.length >= SC || !st.some(([x, y]) => R2.some((o) => long.has(y * W + x + o))));
+  // and any piece that runs almost all the way alongside a longer line is that line doubled, however long
+  {
+    const owner = new Int32Array(W * H).fill(-1);
+    const byLen = kept.map((st, i) => i).sort((a, b) => kept[b].length - kept[a].length);
+    const rank = new Int32Array(kept.length);
+    byLen.forEach((i, r) => { rank[i] = r; });
+    for (const i of byLen) for (const [x, y] of kept[i]) if (owner[y * W + x] < 0) owner[y * W + x] = i;
+    kept = kept.filter((st, i) => {
+      if (st.length < 3) return true;
+      let n = 0;
+      for (const [x, y] of st) if (R2.some((o) => { const q = owner[y * W + x + o]; return q >= 0 && q !== i && rank[q] < rank[i]; })) n++;
+      return n < st.length * 0.85;
+    });
+  }
+  // the walk stops short at a sharp corner (its pixels clump): lines whose ends nearly meet join up,
+  // so a drawn triangle is one outline, not three loose sides
+  return corners(kept, Math.max(5, Math.round(Math.max(W, H) / 80)), fat, W);
+}
+
+// The walk stops short at a sharp corner (its thick pixels clump), so a drawn triangle comes out as
+// loose sides. Two line ends that meet, alone, with solid ink between them, are one corner: join them.
+// (A third line there makes it a junction, a T or a crossing; white between them makes them two letters.)
+function corners(list, tol, fat, W) {
+  const d = (p, q) => Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]));
+  const shut = (st) => st.length > 8 && st[0][0] === st[st.length - 1][0] && st[0][1] === st[st.length - 1][1];
+  const inked = (p, q) => {
+    const n = Math.max(1, Math.ceil(d(p, q)));
+    for (let t = 0; t <= n; t++) if (!fat[Math.round(p[1] + (q[1] - p[1]) * t / n) * W + Math.round(p[0] + (q[0] - p[0]) * t / n)]) return false;
+    return true;
+  };
+  for (let again = true; again;) {
+    again = false;
+    const ends = [];
+    list.forEach((st, i) => { if (st.length >= 2 && !shut(st)) ends.push({ i, e: 0, p: st[0] }, { i, e: 1, p: st[st.length - 1] }); });
+    find: for (let a = 0; a < ends.length; a++) for (let b = a + 1; b < ends.length; b++) {
+      const A = ends[a], B = ends[b];
+      if (A.i === B.i || d(A.p, B.p) > tol || !inked(A.p, B.p)) continue;
+      if (ends.some((E, k) => k !== a && k !== b && (d(E.p, A.p) <= tol * 1.5 || d(E.p, B.p) <= tol * 1.5))) continue;
+      if (list.some((st, k) => k !== A.i && k !== B.i && st.some((p) => d(p, A.p) <= tol || d(p, B.p) <= tol))) continue;
+      const s1 = A.e === 0 ? list[A.i].slice().reverse() : list[A.i], s2 = B.e === 1 ? list[B.i].slice().reverse() : list[B.i];
+      const m = s1.concat(s2);
+      // its far ends meeting as well: a closed outline
+      if (m.length > 8 && d(m[0], m[m.length - 1]) <= tol && inked(m[0], m[m.length - 1])) m.push(m[0]);
+      list[Math.min(A.i, B.i)] = m;
+      list.splice(Math.max(A.i, B.i), 1);
+      again = true;
+      break find;
+    }
+  }
+  return list;
 }
 
 // pieces whose ends meet (a corner, a crossing) become one stroke again
@@ -211,8 +284,10 @@ function smooth(st) {
   return o.filter((_, i) => i % 2 === 0 || i === o.length - 1);
 }
 
-// A copy for the text reader with the drawings taken out: letters are small separate blobs of ink,
-// a drawn shape is one big one (a reader shown a whole drawing loses the print beside it).
+// A copy for the text reader: clean black ink on white, with the drawings taken out. Ink is what is
+// darker than its surroundings (so uneven light and a grey board don't matter), specks of grain go,
+// and so does any big blob of ink: letters are small separate blobs, a drawn shape is one big one
+// (a reader shown a whole drawing loses the print beside it).
 export function textOnly(src) {
   const W = src.width, H = src.height;
   const cv = document.createElement('canvas');
@@ -220,11 +295,20 @@ export function textOnly(src) {
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(src, 0, 0);
   const im = ctx.getImageData(0, 0, W, H), d = im.data;
-  const ink = new Uint8Array(W * H);
+  const g = new Float32Array(W * H);
   let sum = 0;
-  for (let i = 0; i < W * H; i++) sum += d[i * 4];
-  const dark = sum / (W * H) < 110;
-  for (let i = 0; i < W * H; i++) { const g = dark ? 255 - d[i * 4] : d[i * 4]; if (g < 150) ink[i] = 1; }
+  for (let i = 0; i < W * H; i++) { g[i] = d[i * 4]; sum += g[i]; }
+  if (sum / (W * H) < 110) for (let i = 0; i < W * H; i++) g[i] = 255 - g[i];
+  const I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += g[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  const r = Math.max(8, Math.round(Math.max(W, H) / 60));
+  const ink = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(W, x + r + 1), y1 = Math.min(H, y + r + 1);
+    const m = (I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    const v = g[y * W + x];
+    if (v < m - 20 && v < 210) ink[y * W + x] = 1;
+  }
   const lab = new Int32Array(W * H).fill(-1), comps = [], stack = [];
   for (let i = 0; i < W * H; i++) {
     if (!ink[i] || lab[i] >= 0) continue;
@@ -244,15 +328,53 @@ export function textOnly(src) {
     comps.push(c);
   }
   const hs = comps.map((c) => c.y1 - c.y0 + 1).filter((h) => h >= 8).sort((a, b) => a - b);
-  if (!hs.length) return cv;
-  const med = hs[Math.floor(hs.length / 2)];
-  const bg = dark ? 0 : 255;
-  let erased = 0;
+  const med = hs.length ? hs[Math.floor(hs.length / 2)] : Infinity;
+  const speck = Math.max(3, Math.round(Math.max(W, H) / 500));
+  // keep the letters as they look (their soft edges help the reader), on clean white
+  const keep = new Uint8Array(W * H);
   for (const c of comps) {
-    if (Math.max(c.x1 - c.x0, c.y1 - c.y0) + 1 <= 3 * med) continue;
-    for (const p of c.px) { d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = bg; }
-    erased++;
+    const size = Math.max(c.x1 - c.x0, c.y1 - c.y0) + 1;
+    if (size <= speck || size > 3 * med) continue;
+    for (const p of c.px) {
+      const px = p % W, py = (p - px) / W;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const qx = px + dx, qy = py + dy;
+        if (qx >= 0 && qy >= 0 && qx < W && qy < H) keep[qy * W + qx] = 1;
+      }
+    }
   }
-  if (erased) ctx.putImageData(im, 0, 0);
+  for (let i = 0; i < W * H; i++) {
+    const v = keep[i] ? Math.min(255, g[i] * 0.9) : 255;
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(im, 0, 0);
   return cv;
+}
+
+// the frame of a photographed board or page (and the table round it): ink that touches the edge of
+// the picture and runs along a good part of it. Returns how many pixels were taken out.
+function dropFrame(ink, W, H) {
+  const seen = new Uint8Array(W * H), stack = [];
+  let gone = 0;
+  const start = (i) => {
+    if (!ink[i] || seen[i]) return;
+    const comp = [];
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    seen[i] = 1; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), px = p % W, py = (p - px) / W;
+      comp.push(p);
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      for (const [dx, dy] of N8) {
+        const qx = px + dx, qy = py + dy;
+        if (qx < 0 || qy < 0 || qx >= W || qy >= H) continue;
+        const q = qy * W + qx;
+        if (ink[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      }
+    }
+    if (x1 - x0 > 0.4 * W || y1 - y0 > 0.4 * H) { for (const p of comp) ink[p] = 0; gone += comp.length; }
+  };
+  for (let x = 0; x < W; x++) { start(x); start((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { start(y * W); start(y * W + W - 1); }
+  return gone;
 }

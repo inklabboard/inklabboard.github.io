@@ -83,7 +83,7 @@ export function findEquation(line) {
       if (eq.params.length > 3 || eq.params.some((p) => p.length > 1)) continue;
       // short letter groups like mx, bx, kx are coefficient·variable, not English words
       if (/^[<>≤≥]|[<>≤≥=]$/.test(cand)) continue;
-      const mathy = (w) => /^(sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan|[xy]+)$/i.test(w) || /^[a-z]x$/.test(w);
+      const mathy = (w) => /^(sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan|[xy]+)$/i.test(w) || /^[a-z]x$/.test(w) || /^d[a-z]$/.test(w);
       if (cand.split(/[\s+\-*/^()=<>≤≥]+/).some((w) => /^[a-z]{2,}$/i.test(w) && !mathy(w))) continue;
       if (/[a-z]{4,}/i.test(cand.replace(/sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan/gi, ''))) continue;
       if (!/[xy]/.test(cand.replace(/exp/g, ''))) continue;
@@ -91,6 +91,26 @@ export function findEquation(line) {
     }
   }
   return best;
+}
+
+// what stops a line that looks like a graph ("f(x) = …", "y = …", one with ∫ Σ √) from being drawn, in plain words
+export function mathTrouble(line) {
+  const s = normalizeMath(line).trim();
+  if (!/=/.test(s) || !(/^\s*([a-z]\s*\(\s*x\s*\)|y)\s*=/i.test(s) || /[∫Σ∑√∛^]/.test(s))) return null;
+  const eq = getEq(s);
+  if (eq.ok) return null;
+  const e = eq.error || '';
+  const um = e.match(/^Unexpected "(.+)"/);
+  const msg = /needs/.test(e) ? e
+    : /^Unexpected end/.test(e) ? 'it stops too soon: something is missing at the end'
+    : /^Expected \)/.test(e) ? 'a bracket is opened but never closed'
+    : /^Expected/.test(e) ? 'a part is missing (check the commas and brackets)'
+    : um ? `"${um[1]}" doesn't fit there`
+    : /No x or y/.test(e) ? 'there is no x or y in it to graph'
+    : /Too many/.test(e) ? 'use one "=" per line'
+    : e || 'it does not read as an equation';
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  return esc(`Can't graph that line: ${msg}.`);
 }
 
 export function findSolid(line) {
@@ -134,12 +154,17 @@ export class Follower {
     const link = { curves: [], solids: [], color: null };
     this._step = o.noteOk; // set when the line was checked as a step under an equation
     let made = null;
+    let why = null;
     for (const raw of o.text.split('\n')) {
       const line = raw.trim();
       if (!line) continue;
+      const n0 = link.curves.length + link.solids.length + (link.points ? link.points.length : 0);
       const r = this.followLine(line, link);
       if (r) made = r;
+      // a line meant as a graph that could not be drawn says why, instead of doing nothing
+      if (!r && n0 === link.curves.length + link.solids.length + (link.points ? link.points.length : 0)) why = mathTrouble(line) || why;
     }
+    if (why) notes.toast(why, 6000);
     if (link.curves.length || link.solids.length || (link.points && link.points.length) || link.stepOf) {
       link.color = link.color || LINK_COLORS[(notes.objects.filter((x) => x.link).length) % LINK_COLORS.length];
       o.link = link;

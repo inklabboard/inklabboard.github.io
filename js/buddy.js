@@ -9,8 +9,29 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const NUM = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
 const COLORS = { red: '#ff5a5f', orange: '#ff9f43', yellow: '#ffd23f', green: '#3ddc97', blue: '#4aa3ff', purple: '#c08bff', pink: '#ff7ac6', brown: '#a0703c', black: '#111111', white: '#ffffff', gray: '#9aa3b2', grey: '#9aa3b2', gold: '#e6b422', silver: '#c0c6cf' };
 
-export function respond(text, memo) {
+// a sum with its answer: "2 + 4 =" then "5" on the next line, or "2 + 4 = 5" on one
+function arith(e) {
+  const x = e.replace(/[×xX*]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').trim();
+  if (!/^[\d\s+\-*/().]+$/.test(x) || !/\d\s*[+\-*/]\s*[\d(]/.test(x)) return null;
+  try { const v = Function('"use strict";return (' + x + ')')(); return Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : null; } catch { return null; }
+}
+function checkSum(raw, prev) {
+  let m = raw.match(/^(.+?)=\s*(-?\d+(?:\.\d+)?)\s*$/), expr, ans;
+  if (m) { expr = m[1]; ans = +m[2]; }
+  else if (/^-?\d+(?:\.\d+)?$/.test(raw) && prev && (m = String(prev).trim().match(/^(.+?)=\s*$/))) { expr = m[1]; ans = +raw; }
+  else return null;
+  const v = arith(expr);
+  if (v == null) return null;
+  const sum = expr.trim().replace(/\s+/g, ' ');
+  const count = Number.isInteger(v) && v > 0 && v <= 20 ? v : 0;
+  if (v === ans) return { say: pick([`Yes! ${sum} = ${v} 🎉`, `That's right! ${sum} = ${v} ✅`]), mood: 'happy' };
+  return { say: `Almost! ${sum} = ${v}${count ? ". Let's count:" : ' 🙂'}`, count, mood: 'think' };
+}
+
+export function respond(text, memo, prev = null) {
   const raw = String(text).trim();
+  const sum = checkSum(raw, prev);
+  if (sum) return sum;
   const t = raw.toLowerCase().replace(/[^\p{L}\p{N}' ?!]/gu, ' ').replace(/\s+/g, ' ').trim();
   if (!t) return null;
   const has = (re) => re.test(t);
@@ -76,12 +97,12 @@ export class Buddy {
     if (!this.enabled()) return;
     const list = this.messages();
     if (this.first) { this.first = false; for (const m of list) this.seen.set(m.id, m.text); return; } // don't answer old notes on load
-    let newest = null;
-    for (const m of list) if (this.seen.get(m.id) !== m.text) { newest = m; this.seen.set(m.id, m.text); }
+    let newest = null, prev = null;
+    list.forEach((m, i) => { if (this.seen.get(m.id) !== m.text) { newest = m; prev = list[i - 1] ? list[i - 1].text : null; this.seen.set(m.id, m.text); } });
     const ids = new Set(list.map((m) => m.id));
     for (const k of [...this.seen.keys()]) if (!ids.has(k)) this.seen.delete(k);
     if (!newest) return;
-    const r = respond(newest.text, this.memo);
+    const r = respond(newest.text, this.memo, prev);
     if (r) { this.msg = { ...r, t0: performance.now(), about: newest.text }; this.P.dirty(); }
   }
   active() { return this.enabled() && (!!this.msg && performance.now() - this.msg.t0 < 9000 || this.idleBlink()); }

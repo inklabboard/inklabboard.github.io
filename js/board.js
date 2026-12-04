@@ -241,6 +241,7 @@ export class Board {
   toast(msg, ms = 2200) {
     const t = this.el.querySelector('.toast');
     t.innerHTML = msg;
+    t.classList.toggle('long', t.textContent.length > 70);
     t.classList.remove('hidden');
     clearTimeout(this._toastT);
     this._toastT = setTimeout(() => t.classList.add('hidden'), ms);
@@ -1311,6 +1312,16 @@ export class Board {
       if (strokes[i].pic && strokes[i].pic === strokes[j].pic) {
         const lo = Math.min(sizes[i], sizes[j]), hi = Math.max(sizes[i], sizes[j]);
         if (lo > 0.6 * hi && gap > Math.max(6 / this.view.s, 0.25 * lo)) continue;
+        // a whole closed shape (a box, a ring, a triangle) standing beside a bigger drawing, not on or in it,
+        // is a drawing of its own: a door sits inside its house, a small box beside a heart does not
+        if (lo <= 0.6 * hi) {
+          const k = sizes[i] < sizes[j] ? i : j, a = boxes[k], b = boxes[k === i ? j : i];
+          const ov = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+          if (ov < 0.25 * (a.w * a.h || 1)) {
+            const r = snapShape(strokes[k].pts, { open: true });
+            if (r && ['square', 'rectangle', 'triangle', 'quadrilateral', 'polygon', 'star', 'circle', 'ellipse'].includes(r.kind)) continue;
+          }
+        }
       }
       parent[find(i)] = find(j);
     }

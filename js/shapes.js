@@ -158,6 +158,13 @@ export function roundLoop(pts) {
     if (t > 0.8 && t >= turn[(i + 63) % 64] && t >= turn[(i + 1) % 64] && t >= turn[(i + 62) % 64] && t >= turn[(i + 2) % 64]) corners++;
   }
   if (corners > 2) return null;
+  // a sharp corner that turns against the loop (the dip at a heart's top) is a dent, never an oval
+  {
+    const sg = [];
+    for (let i = 0; i < 64; i++) { const a = R[(i + 62) % 64], c0 = R[i], c = R[(i + 2) % 64]; sg.push((c0[0] - a[0]) * (c[1] - c0[1]) - (c0[1] - a[1]) * (c[0] - c0[0])); }
+    const tot = sg.reduce((x, y) => x + y, 0);
+    if (turn.some((t, i) => t > 0.8 && sg[i] * tot < 0)) return null;
+  }
   // round, not dented: the loop fills most of its convex hull
   const area = (P) => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
   const hull = (P) => {

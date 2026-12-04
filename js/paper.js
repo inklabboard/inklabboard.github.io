@@ -12,6 +12,7 @@
 import { uid, unionBox } from './util.js';
 import { prettyChemLine } from './chem.js';
 import { traceImage, textOnly } from './trace.js';
+import { LEX } from './handwriting.js';
 
 const BASE = new URL('../vendor/tesseract/', import.meta.url).href;
 let workerP = null;
@@ -50,13 +51,32 @@ async function prepare(file) {
   const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
   ctx.drawImage(bmp, 0, 0, w, h);
+  // a colour copy too: drawn lines keep their colours
+  const col = document.createElement('canvas');
+  col.width = w; col.height = h;
+  col.getContext('2d').drawImage(cv, 0, 0);
   const im = ctx.getImageData(0, 0, w, h), d = im.data;
   let sum = 0;
   for (let i = 0; i < d.length; i += 4) { const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; d[i] = g; sum += g; }
   const dark = sum / (d.length / 4) < 110;
   for (let i = 0; i < d.length; i += 4) { const g = dark ? 255 - d[i] : d[i]; d[i] = d[i + 1] = d[i + 2] = g; d[i + 3] = 255; }
   ctx.putImageData(im, 0, 0);
-  return cv;
+  return { cv, col };
+}
+
+// a picture's ink colour → the nearest pen colour; greys and black become the board's own ink
+const PENS = [['#ff5a5f', 0], ['#ff9f43', 28], ['#ffd23f', 50], ['#3ddc97', 150], ['#4aa3ff', 212], ['#c08bff', 275]];
+function penColor(rgb, fallback) {
+  if (!rgb) return fallback;
+  const [r, g, b] = rgb.map((v) => v / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  const sat = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1));
+  if (sat < 0.3 || mx - mn < 0.18) return fallback;
+  let h = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+  h = (h * 60 + 360) % 360;
+  let best = PENS[0][0], bd = Infinity;
+  for (const [c, hh] of PENS) { const dd = Math.min(Math.abs(h - hh), 360 - Math.abs(h - hh)); if (dd < bd) { bd = dd; best = c; } }
+  if (h > 330) best = '#ff5a5f';
+  return best;
 }
 
 // tidy what the reader saw: drop noise, mend common misreads, re-join sentences that wrapped
@@ -91,10 +111,23 @@ function tidy(t) {
 const MATHY = /[=→⇌<>≤≥^√∫]|->|\d\s*[a-z]\b|\b[a-z]\s*\(\s*x\s*\)/i;
 // print is small next to the page: a "line" a fourteenth of the picture tall is a drawing (a circle read as O)
 // the reader can put print and a drawing (or big handwriting) beside it on one "line": keep the print-sized words
-const realLine = (t) => /[\p{L}\p{N}]{2}|[=<>→]/u.test(t);
+// a line of real text, not bits of a drawing ("i i"). A word of two or three letters is easily a
+// drawing misread ("AN" for a roof and a door), and grain reads as "BY Be" or "RE ER": a line with no
+// word of three letters and no sum in it needs the reader to be quite sure
+const realLine = (t, conf = 100) => {
+  if (!/[\p{L}\p{N}]{2}|[=<>→]/u.test(t)) return false;
+  const long = (t.match(/\p{L}{3,}/gu) || []).length > 0;
+  const sum = /[=<>→≤≥+×÷]/.test(t) && /[\p{L}\p{N}]/u.test(t);
+  if (!long && !sum && conf < 90) return false;
+  return !((t.match(/[\p{L}\p{N}]/gu) || []).length <= 3 && !/[=<>→\d]/.test(t) && conf < 85);
+};
 const wh = (w) => (w.bbox ? w.bbox.y1 - w.bbox.y0 : 0);
-function printWords(l, big, min = 30) {
+// big handwriting the reader is sure of, word by word, is still words ("the sun" across a whiteboard)
+const sureWord = (w, big) => w.confidence >= 90 && wh(w) < big * 3 && LEX.has(w.text.toLowerCase().replace(/[^\p{L}]/gu, '')) && /\p{L}{2,}/u.test(w.text);
+function printWords(l, big0, min = 30) {
   const ws = (l.words || []).filter((w) => w.bbox && w.text && w.text.trim());
+  // (a line of nothing but sure words is let through at any size)
+  const big = ws.length && ws.every((w) => sureWord(w, big0)) ? big0 * 3 : big0;
   if (!ws.length) return l.confidence >= min && (!l.bbox || l.bbox.y1 - l.bbox.y0 < big) ? { text: l.text || '', words: [] } : null;
   const sure = ws.filter((w) => w.confidence >= Math.max(min, 50) && wh(w) < big);
   if (!sure.length) return null;
@@ -113,7 +146,7 @@ function readLines(data, big = Infinity, min = 30) {
       if (!t) continue;
       const letters = (t.match(/[\p{L}\p{N}]/gu) || []).length;
       if (letters < 2 || letters / t.length < 0.3) continue; // specks, rulings, smudges
-      if (!realLine(t)) continue; // "i i": bits of a drawing, not a word
+      if (!realLine(t, l.confidence)) continue; // "i i": bits of a drawing, not a word
       para.push(t);
     }
     for (const t of para) {
@@ -137,7 +170,9 @@ export class Paper {
         const f = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith('image/'));
         if (!f) return;
         e.preventDefault();
-        this.read(this.target(B), f);
+        const T = this.target(B), r = T.el.getBoundingClientRect();
+        // dropped on the board it was meant for: the drawing goes where it was let go
+        this.read(T, f, T === B ? T.toWorld(e.clientX - r.left, e.clientY - r.top) : null);
       });
     }
     window.addEventListener('paste', (e) => {
@@ -158,7 +193,7 @@ export class Paper {
     inp.click();
   }
 
-  async read(B, file) {
+  async read(B, file, at = null) {
     if (this.busy) { B.toast('Still reading the last picture…'); return; }
     this.busy = true;
     const first = !workerP;
@@ -168,24 +203,25 @@ export class Paper {
       else if (/load/.test(m.status) && first) B.toast(`Getting the text reader ready… ${Math.round((m.progress || 0) * 100)}%`, 60000);
     };
     try {
-      const cv = await prepare(file);
+      const { cv, col } = await prepare(file);
       let data = null;
-      try { const w = await getWorker(), clean = textOnly(cv); data = (await w.recognize(clean)).data; await this.reread(w, clean, data); } catch { /* no text reader: still draw it */ }
+      try { const w = await getWorker(), clean = textOnly(cv); data = (await w.recognize(clean)).data; await this.sparse(w, clean, data); await this.reread(w, clean, data); } catch { /* no text reader: still draw it */ }
       this.lastOCR = data; // (for checking what the reader saw)
       const big = Math.max(cv.width, cv.height) / 14;
       // printed words that were read are text; everything else is drawn
       const skip = [];
       if (data) for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
         const pw = printWords(l, big);
-        if (!pw || !realLine(tidy(pw.text))) continue;
+        if (!pw || !realLine(tidy(pw.text), l.confidence)) continue;
         for (const w of pw.words) if (w.confidence >= 60 && /[\p{L}\p{N}]/u.test(w.text || '') && (w.text.length > 1 || wh(w) < big * 0.6)) { const m = 3 + 0.3 * (w.bbox.y1 - w.bbox.y0); skip.push({ x0: w.bbox.x0 - m, y0: w.bbox.y0 - m, x1: w.bbox.x1 + m, y1: w.bbox.y1 + m }); }
       }
-      const tr = traceImage(cv, { skip });
+      const tr = traceImage(cv, { skip, color: col });
       // in a photo the reader sees words in leaves and fur: only lines it is sure of count
       const lines = data ? readLines(data, big, tr.photo ? 75 : 30) : [];
       if (!lines.length && !tr.strokes.length) { B.toast('Nothing to read or draw in that picture. Try a sharper, closer shot.', 4000); return; }
-      if (lines.length) this.addLines(B, lines);
-      const n = tr.strokes.length ? await this.addDrawing(B, tr) : 0;
+      B.checkpoint(); // the whole picture is one undo
+      if (lines.length) this.addLines(B, lines, false);
+      const n = tr.strokes.length ? await this.addDrawing(B, tr, col, at) : 0;
       B.toast([lines.length ? `Read ${lines.length} line${lines.length > 1 ? 's' : ''}` : '', n ? 'drew the picture' : ''].filter(Boolean).join(' and ') + ' ✓', 4500);
     } catch (e) {
       B.toast(`Couldn't read that picture: ${e.message || e}. Try a PNG or JPG.`, 4500);
@@ -196,35 +232,75 @@ export class Paper {
   }
 
   // the picture's drawing, redrawn stroke by stroke under the notes, then read like hand ink
-  async addDrawing(B, tr) {
-    let [x0, y0] = B.nextLinePos();
-    if (!B.objects.some((o) => o.type === 'text')) [x0, y0] = B.toWorld(56, 64);
+  async addDrawing(B, tr, col = null, at = null) {
     const vs = B.view.s;
-    // big enough that its parts read like hand drawings (shapes snap from 70 px), small enough to see whole
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const st of tr.strokes) for (const [x, y] of st) { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); }
+    const cw = Math.max(1, maxX - minX), ch = Math.max(1, maxY - minY);
+    // big enough that its parts read like hand drawings (shapes snap from 70 px), small enough to see whole;
+    // only what was drawn counts, not the empty paper round it
     const maxW = Math.min(640, Math.max(340, B.W - 90)) / vs, maxH = Math.min(520, Math.max(300, B.H * 0.7)) / vs;
-    const k = Math.min(maxW / tr.W, maxH / tr.H);
-    let minX = Infinity, minY = Infinity;
-    for (const st of tr.strokes) for (const [x, y] of st) { minX = Math.min(minX, x); minY = Math.min(minY, y); }
-    const color = B.page.bg === 'white' ? '#111111' : '#ffffff';
-    B.checkpoint();
+    const k = Math.min(maxW / cw, maxH / ch, 3 * Math.min(maxW / tr.W, maxH / tr.H));
+    let x0, y0;
+    if (at) {
+      // centred where it was dropped, kept on screen
+      [x0, y0] = [at[0] - (cw * k) / 2, at[1] - (ch * k) / 2];
+      const [l, t] = B.toWorld(20, 20), [r, b] = B.toWorld(B.W - 20, B.H - 20);
+      x0 = Math.max(l, Math.min(x0, r - cw * k)); y0 = Math.max(t, Math.min(y0, b - ch * k));
+    } else {
+      [x0, y0] = B.nextLinePos();
+      if (!B.objects.some((o) => o.type === 'text')) [x0, y0] = B.toWorld(56, 64);
+    }
+    const ink = B.page.bg === 'white' ? '#111111' : '#ffffff';
     const pic = uid();
-    const made = tr.strokes.map((st) => ({
-      type: 'stroke', id: uid(), color, width: B.width, smart: true, pic, ...(tr.photo ? { photo: true } : {}),
+    const made = tr.strokes.map((st, i) => ({
+      type: 'stroke', id: uid(), color: penColor(tr.colors && tr.colors[i], ink), width: B.width, smart: true, pic, ...(tr.photo ? { photo: true } : {}),
       pts: st.length === 1 ? [[x0 + (st[0][0] - minX) * k, y0 + (st[0][1] - minY) * k], [x0 + (st[0][0] - minX) * k + 0.01, y0 + (st[0][1] - minY) * k]]
         : st.map(([x, y]) => [x0 + (x - minX) * k, y0 + (y - minY) * k]),
     }));
-    // drawn over about a second, like a pen
-    const per = Math.max(1, Math.ceil(made.length / 40));
-    for (let i = 0; i < made.length; i += per) {
-      for (const o of made.slice(i, i + per)) B.objects.push(o);
-      B.changed();
-      await new Promise((r) => setTimeout(r, 25));
-    }
+    await this.penDraw(B, made, col && { col, sx: minX, sy: minY, cw, ch, x0, y0, k });
     const now = performance.now();
     for (const o of made) B.pending.push({ id: o.id, t: now });
     B.lastInk = now;
     B.scheduleSmart();
     return made.length;
+  }
+
+  // a second look in "sparse text" mode, which finds words anywhere without guessing a page layout:
+  // print among drawings that the page reading missed or garbled is added where it found nothing sure
+  async sparse(w, cv, data) {
+    const linesOf = (d) => (d.blocks || []).flatMap((b) => (b.paragraphs || []).flatMap((p) => p.lines || []));
+    let d2;
+    try {
+      await w.setParameters({ tessedit_pageseg_mode: '11' });
+      d2 = (await w.recognize(cv)).data;
+    } finally {
+      await w.setParameters({ tessedit_pageseg_mode: '6' });
+    }
+    const have = linesOf(data);
+    const over = (a, b) => Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) && Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0);
+    for (const l of linesOf(d2)) {
+      const t = tidy(l.text || '');
+      // (grain and specks read as "| i 15" or "£33": a sparse line needs a real word or a sum)
+      if (!l.bbox || l.confidence < 75 || !realLine(t, l.confidence) || !(/\p{L}{2,}/u.test(t) || /[=<>≤≥]/.test(t))) continue;
+      const clash = have.filter((h) => h.bbox && over(h.bbox, l.bbox));
+      if (clash.some((h) => h.confidence >= l.confidence)) continue;
+      // the sparse reading is surer here: it replaces what the page reading made of this spot
+      for (const h of clash) { h.confidence = 0; h.words = []; h.text = ''; }
+      (data.blocks = data.blocks || []).push({ paragraphs: [{ lines: [l] }], bbox: l.bbox });
+      have.push(l);
+    }
+    // every line in order top to bottom, as they sit on the page; lines of one paragraph stay together
+    const all = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) if (l.bbox && l.text) all.push({ l, p });
+    all.sort((a, b) => a.l.bbox.y0 - b.l.bbox.y0);
+    const paras = [];
+    for (const { l, p } of all) {
+      const last = paras[paras.length - 1];
+      if (last && last.src === p) last.lines.push(l);
+      else paras.push({ src: p, lines: [l] });
+    }
+    data.blocks = [{ paragraphs: paras.map(({ lines }) => ({ lines })) }];
   }
 
   // each line read again on its own, cut out with some room either side: a lone line is read more
@@ -258,9 +334,65 @@ export class Paper {
     }
   }
 
+  // the pen draws the picture line by line, along each line, over a fading ghost of the picture
+  async penDraw(B, made, ghost) {
+    const full = made.map((o) => o.pts);
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let img = null;
+    if (ghost && !reduce) {
+      // the part of the picture that is drawn, laid faintly where the ink will go
+      const c = document.createElement('canvas');
+      const sc = Math.min(1, 900 / Math.max(ghost.cw, ghost.ch));
+      c.width = Math.max(1, Math.round(ghost.cw * sc)); c.height = Math.max(1, Math.round(ghost.ch * sc));
+      c.getContext('2d').drawImage(ghost.col, ghost.sx, ghost.sy, ghost.cw, ghost.ch, 0, 0, c.width, c.height);
+      img = document.createElement('img');
+      img.src = c.toDataURL('image/png');
+      img.className = 'pic-ghost' + (B.page.bg === 'white' ? '' : ' dark');
+      const [l, t] = B.toScreen(ghost.x0, ghost.y0);
+      Object.assign(img.style, { left: l + 'px', top: t + 'px', width: ghost.cw * ghost.k * B.view.s + 'px', height: ghost.ch * ghost.k * B.view.s + 'px' });
+      B.el.appendChild(img);
+      requestAnimationFrame(() => img.classList.add('on'));
+    }
+    if (reduce) { for (const o of made) B.objects.push(o); B.changed(); return; }
+    const lens = full.map((p) => { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return Math.max(L, 1); });
+    const total = lens.reduce((a, b) => a + b, 0);
+    const D = Math.min(2400, Math.max(900, 500 + made.length * 30));
+    const t0 = performance.now();
+    made.forEach((o) => { o.pts = [full[made.indexOf(o)][0]]; });
+    for (;;) {
+      const f = Math.min(1, (performance.now() - t0) / D);
+      let budget = f * total;
+      for (let i = 0; i < made.length; i++) {
+        const o = made[i];
+        if (budget <= 0) break;
+        if (!B.objects.includes(o)) B.objects.push(o);
+        if (budget >= lens[i]) { o.pts = full[i]; budget -= lens[i]; continue; }
+        // part of this line: up to where the pen has got
+        const p = full[i], out = [p[0]];
+        let L = 0;
+        for (let j = 1; j < p.length; j++) {
+          const d = Math.hypot(p[j][0] - p[j - 1][0], p[j][1] - p[j - 1][1]);
+          if (L + d > budget) { const t = (budget - L) / d; out.push([p[j - 1][0] + (p[j][0] - p[j - 1][0]) * t, p[j - 1][1] + (p[j][1] - p[j - 1][1]) * t]); break; }
+          out.push(p[j]); L += d;
+        }
+        if (out.length < 2) out.push([out[0][0] + 0.01, out[0][1]]);
+        o.pts = out;
+        budget = 0;
+      }
+      if (img) img.style.opacity = String(0.4 * (1 - f));
+      B.dirty();
+      if (f >= 1) break;
+      // next frame, or a moment later where frames are paused (a covered window): never stalls
+      await new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 40); });
+    }
+    made.forEach((o, i) => { o.pts = full[i]; if (!B.objects.includes(o)) B.objects.push(o); });
+    B.changed();
+    if (img) setTimeout(() => img.remove(), 300);
+  }
+
   // each line goes in like a typed line, one under another
-  addLines(B, lines) {
-    B.checkpoint();
+  addLines(B, lines, undoable = true) {
+    if (undoable) B.checkpoint();
     for (const raw of lines) {
       let [x, y, size] = B.nextLinePos();
       const prev = B.lastText;
