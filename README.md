@@ -16,6 +16,13 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 | ⓘ **Measurements** | Volume, surface area, V − E + F, adjustable dimensions. |
 | ▢ **Shape cleanup** | Rough circles, rectangles, triangles and lines snap to clean shapes. |
 | 🖥 **Two boards** | Notes, Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
+| ⚖ **Move the math** | Type `2x + 3 = 7` and a balance scale shows it. Drag terms across the `=` to solve step by step; steps you type yourself are checked. |
+| 🍕 **Fractions** | Type `1/4`, `2÷8` or `=.25`: a pizza, chocolate bar, clock, hundred grid, number line, everything equal to it (2/8, 25%, 15 min, 25¢) and a 3D cake cut at that amount. Each line gets a bar; equal amounts line up. |
+| ⚗ **Chemistry** | Reactions are tidied, checked and balanced, with atoms regrouping on the left; molecules spin in 3D; elements are drawn shell by shell. |
+| ⚛ **Quantum** | Particle in a box, oscillator, orbitals and more as live simulations. |
+| 🐾 **Living drawings** | Draw a cat, a sun or a house and it comes alive, with a picture card about it. Inky the buddy chats, counts and checks sums. |
+| ◉ **Tool orb** | A ring of 11 kinds of tools (166 in all) with search. Pin tools with ☆; pinned and most-used ones gather under ★ Mine. |
+| ⏳ **Answers when you pause** | The playground shows *Loading…* while you write and answers once the notes have been quiet for a few seconds (adjustable in Settings). |
 | 📷 **Read a picture** | 📷 in the top bar, or drop / paste an image: the text in it is read on the device (no upload) and added to your notes line by line, so the playground acts on it like typed notes. |
 | 🖨 **Print** | 🖨 in the top bar prints every page of the board on white paper (or saves it as a PDF). |
 | 📄 **Classroom basics** | Pages, pen and highlighter, eraser (partial), lasso select / move / scale / duplicate, text, undo/redo, backgrounds (slate, chalk green, black, white, grid, lines), PNG export, save/open `.json`, radial menu, keyboard shortcuts, full screen, works offline (PWA). |
@@ -43,6 +50,9 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 - `js/solid.js`: convex polyhedra, hidden-line rendering, plane sections, clipping and unfolding.
 - `js/graph.js`: graph panel, adaptive plotting, marching squares, key points.
 - `js/follow.js`: reads the notes (typed text, recognized equations, sketches) and drives the playground.
+- `js/fraction.js`, `js/algebra.js`, `js/chem.js`, `js/quantum.js`: the fraction, balance, chemistry and quantum panels.
+- `js/tools.js`: the tool orb's toolkit; `js/trace.js` and `js/paper.js`: reading pictures.
+- `dev/`: test harnesses (`sloppy.js` for handwriting and shapes, `pictest.js` for pictures), run from the browser console.
 - `js/board.js` and `js/app.js`: the board, tools, pages, history, UI and persistence.
 
 ## Credits

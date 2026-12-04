@@ -200,6 +200,7 @@ export class Board {
       const b = document.createElement('button');
       b.className = 'width';
       b.dataset.width = w;
+      b.title = `Pen size ${WIDTHS.indexOf(w) + 1} of ${WIDTHS.length}`;
       b.innerHTML = `<i style="width:${w * 2 + 2}px;height:${w * 2 + 2}px"></i>`;
       b.onclick = () => { this.width = w; this.syncUI(); };
       pb.appendChild(b);

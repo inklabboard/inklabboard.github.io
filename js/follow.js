@@ -448,7 +448,11 @@ export class Follower {
     const top = Math.max(52, Math.min(P.H * 0.3, hb + 8)), bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
     // picture cards keep a column on the right
     const T = this.app.topics, R = T && T.enabled() && T.cards.size ? (T.reserve || 0) : 0;
-    const A = { x: pad, y: top, w: P.W - pad * 2 - R, h: P.H - top - bottom };
+    // and clear of the pen's colour bar along the right edge
+    const pb = P.el && P.el.querySelector('.pen-bar'), cvr = P.canvas && P.canvas.getBoundingClientRect();
+    const pbr = pb && cvr && pb.offsetParent ? pb.getBoundingClientRect() : null;
+    const right = pbr && pbr.width ? Math.max(pad, cvr.right - pbr.left + 8) : pad;
+    const A = { x: pad, y: top, w: P.W - pad - right - R, h: P.H - top - bottom };
     if (A.w < 50 || A.h < 50) return;
     let gA = null, sA = null;
     if (panels.length && solids.length) {
