@@ -225,3 +225,11 @@ kbd { background: #2a343c; border: 1px solid var(--line); border-bottom-width: 2
   .brand small { display: none; }
   .seg button { padding: 4px 8px; }
 }
+
+/* Notes layout: Draw / Type switch on the notes board */
+.seg.mini { margin-left: 4px; pointer-events: auto; background: rgba(10, 14, 18, 0.7); backdrop-filter: blur(6px); }
+.seg.mini button { padding: 3px 11px; font-size: 13px; cursor: pointer; }
+.seg.notemode button.on { background: #2f6f52; color: #eafff4; }
+body[data-layout="notes"] .board[data-role="notes"] canvas { cursor: crosshair; }
+.board[data-role="playground"] .board-head .chip:first-child { color: #ffd23f; }
+.help > div.wide { grid-column: 1 / -1; border-color: #2f6f52; }

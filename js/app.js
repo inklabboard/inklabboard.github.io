@@ -4,16 +4,22 @@
 import { Board, newDoc, ser } from './board.js';
 import { loadTemplates, addUserSample, getUserSamples, clearUserSamples, recognizeSymbol, KNOWN_LABELS } from './recognizer.js';
 import { escapeHtml } from './util.js';
+import { Follower } from './follow.js';
 
 const KEY = 'inklab.state.v1';
 
 class App {
   constructor() {
     this.settings = { math: true, solids: true, shapes: true, shapesPen: false, delay: 1100 };
-    this.layout = 'dual';
+    this.layout = 'notes';
     const wrap = document.getElementById('boards');
-    this.boards = [new Board(wrap, this, 'Board A'), new Board(wrap, this, 'Board B')];
-    this.current = this.boards[0];
+    this.follow = new Follower(this);
+    this.playground = new Board(wrap, this, 'Playground 演示区', { role: 'playground' });
+    this.notes = new Board(wrap, this, 'My notes 笔记', { role: 'notes' });
+    // docs[0..1] = Board A/B, docs[2..3] = playground/notes
+    this.boards = [new Board(wrap, this, 'Board A'), new Board(wrap, this, 'Board B'), this.playground, this.notes];
+    this.boards[0].el.style.order = 2; this.boards[1].el.style.order = 3;
+    this.current = this.notes;
     this.load();
     this.applyLayout();
     this.bindTop();
@@ -29,7 +35,7 @@ class App {
       const s = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (!s) return this.seedDemo();
       Object.assign(this.settings, s.settings || {});
-      this.layout = s.layout || 'dual';
+      this.layout = s.v >= 2 ? (s.layout || 'notes') : 'notes';
       s.docs.forEach((d, i) => { if (this.boards[i] && d && d.pages && d.pages.length) this.boards[i].doc = d; });
       s.views?.forEach((v, i) => { if (v && this.boards[i]) this.boards[i].view = v; });
       if (this.layout === 'sync') { this.boards[1]._ownDoc = this.boards[1].doc; this.boards[1].doc = this.boards[0].doc; }
@@ -49,8 +55,9 @@ class App {
   saveNow() {
     if (this.noSave) return;
     try {
-      const docs = this.layout === 'sync' ? [this.boards[0].doc, this.boards[1]._ownDoc || newDoc()] : this.boards.map((b) => b.doc);
-      localStorage.setItem(KEY, ser({ settings: this.settings, layout: this.layout, docs, views: this.boards.map((b) => b.view) }));
+      const docs = this.boards.map((b) => b.doc);
+      if (this.layout === 'sync') docs[1] = this.boards[1]._ownDoc || newDoc();
+      localStorage.setItem(KEY, ser({ v: 2, settings: this.settings, layout: this.layout, docs, views: this.boards.map((b) => b.view) }));
     } catch (e) {
       console.warn('Save failed', e);
     }
@@ -58,6 +65,15 @@ class App {
   focusBoard(b) {
     this.current = b;
     this.boards.forEach((x) => x.el.classList.toggle('focused', x === b && this.layout !== 'single'));
+  }
+  visibleBoards() {
+    return { single: [this.boards[0]], dual: this.boards.slice(0, 2), sync: this.boards.slice(0, 2), notes: [this.playground, this.notes] }[this.layout];
+  }
+  syncPlaygroundPage() {
+    const P = this.playground, N = this.notes;
+    while (P.doc.pages.length <= N.doc.page) P.doc.pages.push(newDoc().pages[0]);
+    if (P.doc.page !== N.doc.page) P.gotoPage(N.doc.page);
+    requestAnimationFrame(() => this.follow.arrange());
   }
 
   // ---------- layout ----------
@@ -74,11 +90,16 @@ class App {
   applyLayout() {
     document.body.dataset.layout = this.layout;
     document.querySelectorAll('[data-layout]').forEach((b) => b.classList.toggle('on', b.dataset.layout === this.layout));
-    this.boards[1].el.style.display = this.layout === 'single' ? 'none' : '';
+    const vis = this.visibleBoards();
+    this.boards.forEach((b) => { b.el.style.display = vis.includes(b) ? '' : 'none'; });
     const names = this.layout === 'sync' ? ['Board A · 同步 Sync', 'Board B · 同步 Sync'] : ['Board A', 'Board B'];
-    this.boards.forEach((b, i) => { b.name = names[i]; b.el.querySelector('.name').textContent = names[i]; b.setActive(null); b.sel.clear(); b.syncUI(); });
-    requestAnimationFrame(() => this.boards.forEach((b) => b.resize()));
-    this.focusBoard(this.boards[0]);
+    this.boards.slice(0, 2).forEach((b, i) => { b.name = names[i]; b.el.querySelector('.name').textContent = names[i]; });
+    this.boards.forEach((b) => { b.setActive(null); b.sel.clear(); b.syncUI(); });
+    requestAnimationFrame(() => {
+      this.boards.forEach((b) => vis.includes(b) && b.resize());
+      if (this.layout === 'notes') this.syncPlaygroundPage();
+    });
+    this.focusBoard(vis[vis.length - 1]);
   }
 
   // ---------- top bar ----------
@@ -94,8 +115,17 @@ class App {
   bindKeys() {
     window.addEventListener('keydown', (e) => {
       if (e.target.closest('input, textarea, [contenteditable]')) return;
+      if (document.querySelector('.modal')) return;
       const b = this.current;
       const k = e.key.toLowerCase();
+      // Notes in Type mode: just start typing, no click needed
+      if (this.layout === 'notes' && this.notes.tool === 'text' && !e.ctrlKey && !e.metaKey && !e.altKey
+        && ((e.key.length === 1 && e.key !== ' ') || e.key === 'Enter')) {
+        e.preventDefault();
+        this.focusBoard(this.notes);
+        this.notes.typeAnywhere(e.key === 'Enter' ? '' : e.key);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? b.doRedo() : b.doUndo(); return; }
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); b.doRedo(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -187,6 +217,7 @@ class App {
       <h2>InkLab Smart Board</h2>
       <p class="muted">An interactive classroom board. Use the <b>Smart pen ✦</b> (default tool) and just write or draw.</p>
       <div class="help">
+        <div class="wide"><h3>📝 Notes layout (default)</h3><p>The right side is <b>your notes</b>: switch between <b>✏ Draw</b> (write with mouse, pen or finger) and <b>⌨ Type</b> (type anywhere, Enter = next line, click any line to change it). The left side is a <b>playground that keeps up with you</b>: equations you write or type are graphed, shapes you name or sketch appear in 3D (<i>cube, cylinder, cone, pyramid, 圆柱…</i>), and phrases like <i>“hexagon cross-section”</i>, <i>“net”</i>, <i>“split it”</i>, <i>“parabola”</i> or <i>“sine wave”</i> drive it. Everything there stays interactive. Undo in your notes also undoes what that note made.</p></div>
         <div><h3>✍ Write an equation</h3><p>Write <i>y = x² − 3</i> or <i>y = A sin x + B</i>. Pause for a second and it is graphed. Letters like A, B, k become sliders you can animate ▶. Several lines go on the same graph. Tap the green label to correct what was recognized.</p></div>
         <div><h3>🧊 Sketch a solid</h3><p>Draw a cube, a cuboid, a prism, a pyramid, a cylinder (two ellipses + sides), a cone or a sphere. It becomes a 3D model. Drag to rotate, flick to spin.</p></div>
         <div><h3>◩ Slice it</h3><p>Section shows a cutting plane and the cross-section in blue, with its true shape beside the solid (triangle → hexagon). Drag the green dot to slide the plane. ✂ splits the solid, ⧉ unfolds it into a net.</p></div>
@@ -195,7 +226,7 @@ class App {
         <div><h3>◉ Menu orb</h3><p>The round button opens the radial menu: insert graphs and solids, text, backgrounds, export PNG, teach your handwriting. Drag the orb anywhere.</p></div>
       </div>
       <p class="keys"><kbd>S</kbd> smart pen · <kbd>P</kbd> pen · <kbd>H</kbd> highlighter · <kbd>E</kbd> eraser · <kbd>V</kbd> select · <kbd>T</kbd> text · <kbd>Ctrl Z</kbd>/<kbd>Ctrl Y</kbd> undo/redo · <kbd>0</kbd> fit · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> pages</p>
-      <p class="muted">Top bar: <b>Single</b> one board · <b>Dual</b> two independent boards side by side · <b>Sync</b> both screens show the same board.</p>`, 'wide');
+      <p class="muted">Top bar: <b>Notes</b> playground + your notes · <b>Single</b> one board · <b>Dual</b> two independent boards side by side · <b>Sync</b> both screens show the same board.</p>`, 'wide');
   }
   openTeach() {
     const labels = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'x', 'y', '+', '=', '(', ')', 'A', 'B', 's', 'i', 'n', 'c', 'o', 't', 'a', 'e', 'k', 'π', 'l', 'g', 'b', 'r', 'f', 'z'];

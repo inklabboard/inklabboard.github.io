@@ -6,6 +6,7 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 
 | | |
 |---|---|
+| 📝 **Notes + playground** (default) | Right side: your notes. Switch between ✏ **Draw** (mouse / pen / touch) and ⌨ **Type** (type anywhere, Enter for the next line, click a line to edit). Left side: a playground that keeps up with you. Equations you write or type are graphed, solids you name or sketch appear in 3D, and phrases like *hexagon cross-section*, *net*, *split it*, *parabola* or *sine wave* drive it. Works with Chinese too (圆柱, 展开图, 截面…). Undo in the notes also undoes what that note made. |
 | ✍ **Handwriting → graph** | Write `y = x² − 3` or `y = A sin x + B` with the Smart pen. Pause briefly and the equation is recognized and plotted on a graph next to your writing. Several lines share one graph. |
 | 🎚 **Parameters** | Letters like `A`, `B`, `k` become sliders. ▶ animates them so students can see how a parameter changes the curve. |
 | 📈 **Graphing** | Explicit `y = f(x)`, vertical `x = c`, implicit relations (`x² + y² = 9`), `f(x) = …` notation, trig, logs, roots, abs. Pan, zoom, hover to trace, show roots, extrema, intercepts and intersections. |
@@ -14,7 +15,7 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 | ✂ **Split & ⧉ Net** | Split the solid along the plane, or animate it unfolding into its net (prisms, pyramids, cylinder, cone, frustum…). |
 | ⓘ **Measurements** | Volume, surface area, V − E + F, adjustable dimensions. |
 | ▢ **Shape cleanup** | Rough circles, rectangles, triangles and lines snap to clean shapes. |
-| 🖥 **Two boards** | Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
+| 🖥 **Two boards** | Notes, Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
 | 📄 **Classroom basics** | Pages, pen and highlighter, eraser (partial), lasso select / move / scale / duplicate, text, undo/redo, backgrounds (slate, chalk green, black, white, grid, lines), PNG export, save/open `.json`, radial menu, keyboard shortcuts, full screen, works offline (PWA). |
 | ✍ **Teach my handwriting** | Write a few samples of your own symbols and recognition adapts to your handwriting. |
 
@@ -39,4 +40,5 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 - `js/shapes.js`: 2D shape snapping and 3D sketch classification.
 - `js/solid.js`: convex polyhedra, hidden-line rendering, plane sections, clipping and unfolding.
 - `js/graph.js`: graph panel, adaptive plotting, marching squares, key points.
+- `js/follow.js`: reads the notes (typed text, recognized equations, sketches) and drives the playground.
 - `js/board.js` and `js/app.js`: the board, tools, pages, history, UI and persistence.

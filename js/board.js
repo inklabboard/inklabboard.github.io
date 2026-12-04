@@ -39,9 +39,10 @@ const ICON = {
 };
 
 export class Board {
-  constructor(root, app, name) {
+  constructor(root, app, name, opts = {}) {
     this.app = app;
     this.name = name;
+    this.role = opts.role || 'normal'; // 'normal' | 'notes' | 'playground'
     this.doc = newDoc();
     this.view = { s: 1, tx: 0, ty: 0 };
     this.tool = 'smart';
@@ -89,6 +90,14 @@ export class Board {
       <div class="toast hidden"></div>`;
     root.appendChild(el);
     this.el = el;
+    el.dataset.role = this.role;
+    if (this.role === 'notes') {
+      const seg = document.createElement('span');
+      seg.className = 'seg mini notemode';
+      seg.innerHTML = '<button data-nm="smart" title="Draw / handwrite with mouse or pen (D)">✏ Draw</button><button data-nm="text" title="Type anywhere: click a spot or just start typing (Enter = new line)">⌨ Type</button>';
+      seg.addEventListener('click', (e) => { const b = e.target.closest('[data-nm]'); if (b) { this.setTool(b.dataset.nm); if (b.dataset.nm === 'text') { this.toast('Type away — Enter for a new line, click anywhere to write somewhere else'); this.typeAnywhere(''); } } });
+      el.querySelector('.board-head').appendChild(seg);
+    }
     this.canvas = el.querySelector('canvas');
     this.ctx = this.canvas.getContext('2d');
     this.overlay = el.querySelector('.overlay');
@@ -154,6 +163,8 @@ export class Board {
   }
 
   get page() { return this.doc.pages[this.doc.page]; }
+  // where graphs/solids made from this board's ink go (notes -> playground)
+  get host() { return this.role === 'notes' && this.app.playground ? this.app.playground : this; }
   get objects() { return this.page.objects; }
   get bg() { return BGS[this.page.bg] || BGS.slate; }
 
@@ -166,6 +177,10 @@ export class Board {
     this.canvas.style.width = r.width + 'px';
     this.canvas.style.height = r.height + 'px';
     this.dirty();
+    if (this.role === 'playground' && this.app.follow && r.width > 0) {
+      clearTimeout(this._arrT);
+      this._arrT = setTimeout(() => this.app.follow.arrange(), 120);
+    }
   }
 
   setTool(t) {
@@ -176,6 +191,7 @@ export class Board {
   }
   syncUI() {
     this.el.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === this.tool));
+    this.el.querySelectorAll('[data-nm]').forEach((b) => b.classList.toggle('on', b.dataset.nm === (this.tool === 'text' ? 'text' : 'smart')));
     this.el.querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === this.color));
     this.el.querySelectorAll('[data-width]').forEach((b) => b.classList.toggle('on', +b.dataset.width === this.width));
     this.el.querySelector('.pageno').textContent = `${this.doc.page + 1}/${this.doc.pages.length}`;
@@ -204,24 +220,30 @@ export class Board {
   }
   checkpoint() {
     const [u, r] = this.stacks();
-    u.push(ser(this.objects));
+    u.push({ j: ser(this.objects), pair: false });
     if (u.length > 80) u.shift();
     r.length = 0;
   }
   changed() { this.dirty(); this.app.changed(this); }
+  // a notes step that also changed the playground: undo/redo both together
+  markPaired() { const [u] = this.stacks(); if (u.length) u[u.length - 1].pair = true; }
   doUndo() {
     const [u, r] = this.stacks();
     if (!u.length) return;
-    r.push(ser(this.objects));
-    this.page.objects = JSON.parse(u.pop());
+    const e = u.pop();
+    r.push({ j: ser(this.objects), pair: e.pair });
+    this.page.objects = JSON.parse(e.j);
     this.afterRestore();
+    if (e.pair && this.host !== this) { this.host.doUndo(); this.app.follow.arrange(); }
   }
   doRedo() {
     const [u, r] = this.stacks();
     if (!r.length) return;
-    u.push(ser(this.objects));
-    this.page.objects = JSON.parse(r.pop());
+    const e = r.pop();
+    u.push({ j: ser(this.objects), pair: e.pair });
+    this.page.objects = JSON.parse(e.j);
     this.afterRestore();
+    if (e.pair && this.host !== this) { this.host.doRedo(); this.app.follow.arrange(); }
   }
   afterRestore() {
     this.sel.clear();
@@ -241,6 +263,7 @@ export class Board {
     this.pending = [];
     this.syncUI();
     this.changed();
+    if (this.role === 'notes') this.app.syncPlaygroundPage();
   }
   addPage() {
     const p = newPage();
@@ -274,6 +297,16 @@ export class Board {
     ctx.fillStyle = bg.fill;
     ctx.fillRect(0, 0, this.W, this.H);
     this.drawPattern();
+    if (this.role === 'playground' && !this.objects.length) {
+      ctx.fillStyle = 'rgba(200,210,218,0.55)';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const cx = this.W / 2, cy = this.H / 2 - 20;
+      ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText('This side follows your notes →', cx, cy - 30);
+      ctx.font = '14px "Segoe UI", system-ui, sans-serif';
+      ['Write or type an equation: y = x² − 3, y = A sin x + B', 'Name a shape: cube, cylinder, cone, pyramid, 圆柱…', 'Then: “hexagon cross-section”, “net”, “split”, “volume”', 'Or sketch a solid in your notes — it appears here in 3D']
+        .forEach((l, i) => ctx.fillText(l, cx, cy + i * 24));
+    }
     const drag = this.dragSel;
     for (const o of this.objects) {
       const moving = drag && this.sel.has(o.id);
@@ -469,10 +502,27 @@ export class Board {
     ctx.fillStyle = this.inkColor(o.color);
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
-    const lines = o.text.split('\n');
+    let lines = o.text.split('\n');
+    if (o.wrap) {
+      // notebook lines wrap at the page edge
+      const maxW = o.wrap * this.view.s;
+      lines = lines.flatMap((para) => {
+        const out = []; let cur = '';
+        for (const word of para.split(/(?<=\s)/)) {
+          if (cur && ctx.measureText(cur + word).width > maxW) { out.push(cur.trimEnd()); cur = word.trimStart(); }
+          else cur += word;
+        }
+        out.push(cur);
+        return out;
+      });
+    }
     let w = 0;
     lines.forEach((l, i) => { ctx.fillText(l, x, y + i * fs * 1.25); w = Math.max(w, ctx.measureText(l).width); });
     o.w = w / this.view.s; o.h = (lines.length * fs * 1.25) / this.view.s;
+    if (o.link && o.link.color) {
+      ctx.fillStyle = o.link.color;
+      ctx.beginPath(); ctx.arc(x - 10, y + fs * 0.62, 4, 0, 7); ctx.fill();
+    }
   }
   drawTag(o) {
     const { ctx } = this;
@@ -592,7 +642,14 @@ export class Board {
       this.eraseAt(wx, wy);
       return;
     }
-    if (this.tool === 'text') { this.mode = null; this.editText(null, wx, wy); return; }
+    if (this.tool === 'text') {
+      this.mode = null;
+      const hit = this.hitObject(wx, wy, ['text', 'tag']);
+      if (hit && hit.type === 'tag') this.editTag(hit);
+      else if (hit) this.editText(hit);
+      else this.editText(null, wx, wy);
+      return;
+    }
     if (['smart', 'pen', 'hl'].includes(this.tool)) {
       this.live = { type: 'stroke', id: uid(), pts: [[wx, wy]], color: this.color, width: this.width, hl: this.tool === 'hl', smart: this.tool === 'smart' };
       this.mode = 'draw';
@@ -854,9 +911,15 @@ export class Board {
   }
 
   // ---------- text ----------
-  editText(o, wx, wy) {
+  editText(o, wx, wy, size) {
     const isNew = !o;
-    if (isNew) o = { type: 'text', id: uid(), x: wx, y: wy - 12 / this.view.s, text: '', color: this.color, size: 24 / this.view.s };
+    if (isNew) o = { type: 'text', id: uid(), x: wx, y: size ? wy : wy - 12 / this.view.s, text: '', color: this.color, size: size || 24 / this.view.s };
+    if (isNew && this.role === 'notes') {
+      // keep the writing line on screen, like a notebook that scrolls with you
+      const [sx, sy] = this.toScreen(o.x, o.y);
+      o.wrap = Math.max(160, this.W - 70 - sx) / this.view.s;
+      if (sy > this.H - 120) { this.view.ty -= sy - (this.H - 220); this.dirty(); }
+    }
     const ta = document.createElement('textarea');
     ta.className = 'text-edit';
     const [X, Y] = this.toScreen(o.x, o.y);
@@ -867,23 +930,63 @@ export class Board {
     const oldText = o.text;
     if (!isNew) { o.text = ''; this.dirty(); }
     setTimeout(() => ta.focus(), 0);
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; ta.style.width = Math.max(120, ta.value.split('\n').reduce((m, l) => Math.max(m, l.length), 0) * o.size * this.view.s * 0.6) + 'px'; };
+    const fit = () => {
+      let w = Math.max(120, ta.value.split('\n').reduce((m, l) => Math.max(m, l.length), 0) * o.size * this.view.s * 0.6);
+      if (o.wrap) w = Math.min(w, o.wrap * this.view.s + 12);
+      ta.style.width = w + 'px';
+      ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
+    };
     ta.addEventListener('input', fit);
     fit();
+    let next = null;
     const done = () => {
       ta.remove();
       delete o._editing;
       const txt = ta.value.replace(/\s+$/, '');
+      let changedText = false;
       if (isNew) {
-        if (txt) { this.checkpoint(); o.text = txt; this.objects.push(o); }
+        if (txt) { this.checkpoint(); o.text = txt; this.objects.push(o); changedText = true; }
       } else {
         o.text = oldText;
-        if (txt !== oldText) { this.checkpoint(); if (txt) o.text = txt; else this.page.objects = this.objects.filter((x) => x !== o); }
+        if (txt !== oldText) { this.checkpoint(); changedText = true; if (txt) o.text = txt; else this.page.objects = this.objects.filter((x) => x !== o); }
       }
+      this.lastText = txt ? o : this.lastText;
+      if (changedText && this.role === 'notes') this.app.follow.onText(o, this, !txt);
       this.changed();
+      if (next) { const n = next; next = null; this.editText(null, n[0], n[1], n[2]); }
     };
     ta.addEventListener('blur', done);
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') ta.blur(); e.stopPropagation(); });
+    ta.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') ta.blur();
+      // notebook flow: Enter commits the line and continues on the next one
+      if (e.key === 'Enter' && !e.shiftKey && this.role === 'notes') {
+        e.preventDefault();
+        const hh = Math.max(o.size * 1.25, (ta.scrollHeight - 6) / this.view.s);
+        next = [o.x, o.y + hh + o.size * 0.35, o.size];
+        ta.blur();
+      }
+    });
+    return ta;
+  }
+
+  // Type mode: start typing anywhere without clicking first
+  nextLinePos() {
+    const t = this.lastText && this.objects.includes(this.lastText) ? this.lastText
+      : this.objects.filter((o) => o.type === 'text').sort((a, b) => (b.y + (b.h || 0)) - (a.y + (a.h || 0)))[0];
+    const size = t ? t.size : 24 / this.view.s;
+    if (t) {
+      const [, sy] = this.toScreen(t.x, t.y);
+      if (sy > -40 && sy < this.H) return [t.x, t.y + Math.max(t.h || 0, t.size * 1.25) + t.size * 0.35, size];
+    }
+    const [x, y] = this.toWorld(56, 64);
+    return [x, y, size];
+  }
+  typeAnywhere(ch) {
+    const [x, y, size] = this.nextLinePos();
+    const ta = this.editText(null, x, y, size);
+    if (ch) { ta.value = ch; ta.dispatchEvent(new Event('input')); }
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 0);
   }
 
   // ---------- smart pen ----------
@@ -926,18 +1029,20 @@ export class Board {
       if (S.solids && cl.length >= 2) {
         const r = recognizeSolid(cl.map((s) => s.pts));
         if (r && r.confidence >= (manual ? 0.5 : 0.62)) {
-          this.checkpoint();
+          const H = this.host;
+          H.checkpoint();
+          if (H !== this) this.markPaired();
           const ids = new Set(cl.map((s) => s.id));
-          this.page.objects = this.objects.filter((o) => !ids.has(o.id));
+          if (H === this) this.page.objects = this.objects.filter((o) => !ids.has(o.id));
           const dims = defaultDims(r.kind);
           if (r.kind === 'cuboid' && r.dims.w) Object.assign(dims, { w: +(r.dims.w * 1.6).toFixed(1), h: +(r.dims.h * 1.6).toFixed(1), d: 1.6 });
           if (r.kind === 'cylinder' && r.dims.h) dims.h = clamp(+(r.dims.h).toFixed(1), 0.6, 5);
           if (r.kind === 'cone' && r.dims.h) dims.h = clamp(+(r.dims.h * dims.r).toFixed(1), 0.6, 5);
           const o = this.newSolid(r.kind, r.box.cx, r.box.cy, Math.max(r.box.w, r.box.h) * 1.15, dims, cl[0].color);
-          this.objects.push(o);
-          this.setActive(o.id);
+          if (H !== this) { this.app.follow.placeSolid(o); }
+          else { this.objects.push(o); this.setActive(o.id); }
           cl.forEach((s) => consumed.add(s.id));
-          this.toast(`Recognized <b>${SOLID_KINDS[r.kind].name}</b> ${SOLID_KINDS[r.kind].zh} — drag to rotate`);
+          this.toast(`Recognized <b>${SOLID_KINDS[r.kind].name}</b> ${SOLID_KINDS[r.kind].zh} — ${H === this ? 'drag to rotate' : 'shown in the playground ←'}`);
           did = true;
           continue;
         }
@@ -990,11 +1095,13 @@ export class Board {
       results.push({ line, lb, r, tag });
     }
     if (!results.length) return null;
+    const H = this.host;
     this.checkpoint();
+    if (H !== this) { H.checkpoint(); this.markPaired(); }
     const consumed = [];
     for (const { line, lb, r, tag } of results) {
-      let g = tag && this.find(tag.graphId);
-      if (!g) g = this.linkedGraph(lb);
+      let g = tag && H.find(tag.graphId);
+      if (!g) g = H.linkedGraph(lb);
       let curve;
       if (tag) {
         curve = g.curves.find((c) => c.id === tag.curveId);
@@ -1009,15 +1116,23 @@ export class Board {
         this.objects.push({ type: 'tag', id: uid(), x: lb.maxX + 14 / this.view.s, y: lb.cy, strokeIds, graphId: g.id, curveId: curve.id, src: r.eq.text, label: r.eq.label, alts: r.alts, color: curve.color });
       }
       consumed.push(...strokeIds);
-      this.setActive(g.id);
+      if (H === this) this.setActive(g.id);
+      else this.app.follow.focus(g);
       this.toast(`Plotted <i>${r.eq.html}</i>`);
     }
+    if (H !== this) H.changed();
     return consumed;
   }
   linkedGraph(lb) {
     // reuse the most recent graph on this page, else create one beside the writing
     const graphs = this.objects.filter((o) => o.type === 'graph');
     if (graphs.length) return graphs[graphs.length - 1];
+    if (this.role === 'playground') {
+      const g = { ...newGraph(0, 0, 400, 300), id: uid() };
+      this.objects.unshift(g);
+      this.app.follow.arrange();
+      return g;
+    }
     const s = this.view.s;
     const w = Math.min(520, this.W * 0.45) / s, h = w * 0.72;
     const [vx0] = this.toWorld(0, 0), [vx1] = this.toWorld(this.W, 0);
@@ -1280,7 +1395,8 @@ export class Board {
       this.changed();
     });
     this.addMoveGrip(bar, o);
-    this.panelMode = o.section.on ? 'section' : null;
+    this.panelMode = this.wantPanel === 'none' ? null : this.wantPanel || (o.section.on ? 'section' : null);
+    this.wantPanel = null;
     this.syncSolidBar(o);
     this.refreshPanels(o);
   }
@@ -1501,13 +1617,14 @@ export class Board {
     const apply = (src) => {
       const eq = getEq(src);
       if (!eq.ok) { this.toast('Could not read that equation'); return; }
-      this.checkpoint();
-      const g = this.find(t.graphId);
+      const H = this.host;
+      this.checkpoint(); if (H !== this) { H.checkpoint(); this.markPaired(); }
+      const g = H.find(t.graphId);
       const c = g && g.curves.find((c) => c.id === t.curveId);
       if (c) { c.src = eq.text; syncParams(g); }
       Object.assign(t, { src: eq.text, label: eq.label });
       pop.remove();
-      if (g) this.setActive(g.id, true);
+      if (g) { if (H === this) this.setActive(g.id, true); else { this.app.follow.focus(g); H.changed(); } }
       this.changed();
     };
     pop.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); apply(pop.querySelector('input').value); });
@@ -1518,12 +1635,13 @@ export class Board {
       if (b.dataset.x === 'close') pop.remove();
       if (b.dataset.x === 'teach') { pop.remove(); this.app.openTeach(); }
       if (b.dataset.x === 'rm') {
-        this.checkpoint();
-        const g = this.find(t.graphId);
+        const H = this.host;
+        this.checkpoint(); if (H !== this) { H.checkpoint(); this.markPaired(); }
+        const g = H.find(t.graphId);
         if (g) { g.curves = g.curves.filter((c) => c.id !== t.curveId); syncParams(g); }
         this.page.objects = this.objects.filter((x) => x !== t);
         pop.remove();
-        if (g) this.setActive(g.id, true);
+        if (g) { if (H === this) this.setActive(g.id, true); else H.changed(); }
         this.changed();
       }
     });

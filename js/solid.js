@@ -449,7 +449,24 @@ export function drawSolid(ctx, obj, geom, cx, cy, S, opts = {}) {
   ctx.lineCap = 'round';
 
   if (obj.unfold && obj.unfold.t > 0.001 && geom.net) {
-    drawNet(ctx, P, geom.net, obj.unfold.t, proj, R, cam, ink, S);
+    // while unfolding, turn the net to face the viewer and shrink/recentre it so it stays on screen
+    const t = obj.unfold.t, e = t * t * (3 - 2 * t);
+    if (!geom.netInfo) {
+      const pts = netFaces(P, geom.net, 1).flat();
+      const c = v3.mul(pts.reduce((a, p) => v3.add(a, p), [0, 0, 0]), 1 / pts.length);
+      const r = Math.max(...pts.map((p) => Math.hypot(...v3.sub(p, c))));
+      geom.netInfo = { c, r, n: geom.net.normals[P.unfoldRoot || 0] };
+    }
+    const { c, r, n } = geom.netInfo;
+    let m = mat3.apply(R, n);
+    if (m[2] < 0) m = v3.mul(m, -1);
+    const ax = v3.cross(m, [0, 0, 1]);
+    const ang = Math.acos(Math.max(-1, Math.min(1, m[2])));
+    const R2 = Math.hypot(...ax) > 1e-6 ? mat3.mul(quat.toMat(quat.axis(ax, ang * e)), R) : R;
+    const S2 = S * (1 + e * (Math.min(1, (geom.norm * 0.95) / r) - 1));
+    const base = project(R2, S2, cx, cy, D * (1 + e * 3));
+    const proj2 = (p) => base(v3.sub(p, v3.mul(c, e)));
+    drawNet(ctx, P, geom.net, t, proj2, R2, [0, 0, D * (1 + e * 3)], ink, S2);
     ctx.restore();
     return { sec: null };
   }
