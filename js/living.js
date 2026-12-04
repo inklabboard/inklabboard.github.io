@@ -160,6 +160,12 @@ export class Living {
       g.get(k).push(o);
     }
     for (const [k, list] of g) if (!list.some((x) => x.doodle)) g.delete(k);
+    // a written or typed thing ("cat") comes alive too: its text box stands in for strokes
+    for (const o of this.N.objects) if (o.type === 'text' && o.thing && !o._editing) {
+      const w = Math.max(2, o.text.length) * o.size * 0.55, h = o.size * 1.25; // fixed, so the key stays put
+      const pts = [[o.x, o.y], [o.x + w, o.y], [o.x + w, o.y + h], [o.x, o.y + h]];
+      g.set('t:' + o.id, [{ id: o.id, type: 'stroke', living: 'doodle', doodle: { kind: o.thing }, pts, color: o.color, text: true }]);
+    }
     return g;
   }
   doodleKey(list) {

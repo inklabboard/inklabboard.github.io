@@ -594,6 +594,26 @@ export class Board {
   }
   drawText(o) {
     const { ctx } = this;
+    let fk = 1;
+    if (o._flip) {
+      // the handwriting fades out as the typed letters fade in
+      fk = (performance.now() - o._flip.t) / 450;
+      if (fk >= 1) { delete o._flip; fk = 1; }
+      else {
+        anim.kick(120);
+        ctx.save();
+        ctx.globalAlpha = 1 - fk;
+        for (const st of o._flip.ink) { ctx.save(); this.drawStroke(st); ctx.restore(); }
+        ctx.restore();
+      }
+    }
+    ctx.save();
+    if (fk < 1) ctx.globalAlpha = fk;
+    this.drawTextBody(o);
+    ctx.restore();
+  }
+  drawTextBody(o) {
+    const { ctx } = this;
     const [x, y] = this.toScreen(o.x, o.y);
     const fs = o.size * this.view.s;
     ctx.font = `${fs}px "Segoe UI", system-ui, sans-serif`;
@@ -1091,6 +1111,7 @@ export class Board {
       if (changedText) { delete o.note; delete o.noteOk; }
       if (changedText && txt && this.role === 'notes') o.text = prettyChemLine(o.text);
       if (changedText && txt) this.stepCheck(o, isNew);
+      if (changedText && this.role === 'notes') { const th = txt && this.thingOf(o.text); if (th) o.thing = th; else delete o.thing; }
       if (changedText && this.role === 'notes') this.app.follow.onText(o, this, !txt);
       this.changed();
       if (next) { const n = next; next = null; this.editText(null, n[0], n[1], n[2]); }
@@ -1257,6 +1278,7 @@ export class Board {
     const groups = [];
     for (let cl of this.clusters(strokes)) {
       const gid = uid();
+      let textLines = false;
       groups.push({ gid, cl: cl.slice() });
       // ---- circuits: battery + bulbs + wires (checked first: the battery symbol is very distinctive) ----
       if (this.livingOn()) {
@@ -1340,7 +1362,7 @@ export class Board {
           const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
           if (lines.length >= 2) {
             const okLines = [];
-            for (const line of lines) { const w = readWords(line, this.view.s); if (w && good([{ line, w }], false)) okLines.push({ line, w }); }
+            for (const line of lines) { const w = readWords(line, this.view.s); if (w && good([{ line, w }], true)) okLines.push({ line, w }); }
             if (okLines.length) {
               words = okLines; isWords = true;
               const used = new Set(okLines.flatMap(({ line }) => line));
@@ -1351,26 +1373,23 @@ export class Board {
         }
         if (isWords) {
           this.checkpoint();
-          for (const { line, w } of words) {
-            const thing = sketchInfo(w.text.toLowerCase()) ? w.text.toLowerCase() : sketchInfo(w.text.toLowerCase().replace(/s$/, '')) ? w.text.toLowerCase().replace(/s$/, '') : null;
-            line.forEach((x, i) => {
-              delete x.doodle; delete x.hw;
-              if (i === 0) x.hw = { text: w.text };
-              // a written thing ("cat", "rocket") also comes alive on the left
-              if (thing) { x.living = 'doodle'; if (i === 0) x.doodle = { kind: NATIVE[thing] || 'qd:' + thing }; }
-              consumed.add(x.id);
-            });
-          }
-          this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️`);
+          for (const { line } of words) line.forEach((x) => consumed.add(x.id));
+          this.flipToText(words);
+          this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️ — now typed text`);
           did = true;
           if (!rest) continue;
           cl = rest;
           sk = recognizeSketch(cl);
           sketchOK = sk && !sk.skip && sk.known;
         }
-        // lines of letter-sized ink are writing: they never turn into solids, arrows or shapes
-        if (!manual && this.writingLike(cl) && splitLines(cl.map((s) => s.pts)).length >= 2) continue;
-        if (!manual && rest && (this.letterLike(cl) || this.writingLike(cl))) continue;
+        // lines of letter-sized ink are writing: they never become a 3D solid
+        textLines = !manual && this.writingLike(cl) && splitLines(cl.map((s) => s.pts)).length >= 2;
+        // letters left over beside a read word may still be being written
+        if (!manual && rest && this.letterLike(cl) && performance.now() - (this.lastInk || 0) < Math.max(1800, S.delay * 1.6)) {
+          clearTimeout(this.waitTimer);
+          this.waitTimer = setTimeout(() => this.processSmart(), Math.max(1800, S.delay * 1.6) + 60);
+          continue;
+        }
 
         const d0 = recognizeDoodle(cl, this.view.s);
         // the trained net wins when it is sure; the hand-made rules cover stick figures and hearts
@@ -1399,7 +1418,7 @@ export class Board {
         }
       }
       // ---- 3D ----
-      if (S.solids && cl.length >= 2) {
+      if (S.solids && cl.length >= 2 && !textLines) {
         const r = recognizeSolid(cl.map((s) => s.pts));
         if (r && r.confidence >= (manual ? 0.5 : 0.62)) {
           const H = this.host;
@@ -1451,6 +1470,59 @@ export class Board {
     this.pending = this.pending.filter((p) => !consumed.has(p.id));
     if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
     this.changed();
+  }
+  // a word or two naming a drawable thing ("cat", "a rocket") — it comes alive on the left
+  thingOf(text) {
+    const t = String(text || '').trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(a|an|the|my|one)\s+/, '');
+    if (!/^[a-z]+( [a-z]+)?$/.test(t)) return null;
+    const th = sketchInfo(t) ? t : sketchInfo(t.replace(/e?s$/, '')) ? t.replace(/e?s$/, '') : sketchInfo(t.replace(/s$/, '')) ? t.replace(/s$/, '') : null;
+    return th ? NATIVE[th] || 'qd:' + th : null;
+  }
+  // handwriting that was read turns into clean typed text the rest of the board can use
+  flipToText(words) {
+    const now = performance.now();
+    const gone = new Set();
+    for (const { line, w } of words) {
+      const lb = unionBox(line.map((x) => bbox(x.pts)));
+      const hs = line.map((x) => bbox(x.pts).h).sort((a, b) => b - a);
+      const capH = Math.max(hs[0] * 0.85, lb.h * 0.7);
+      const size = clamp(capH / 0.72, 14 / this.view.s, 160 / this.view.s);
+      const ink = line.map((x) => ({ pts: x.pts, color: x.color, width: x.width }));
+      line.forEach((x) => gone.add(x.id));
+      // writing that carries on a typed line joins it ("Hi" … "there")
+      const prev = this.objects.find((o) => o.type === 'text' && !o._editing && !/\n/.test(o.text) && !gone.has(o.id)
+        && Math.abs((o.y + o.size * 0.62) - lb.cy) < Math.max(o.size, size) * 0.45
+        && lb.minX - (o.x + (o.w || o.text.length * o.size * 0.55)) > -o.size * 0.5
+        && lb.minX - (o.x + (o.w || o.text.length * o.size * 0.55)) < Math.max(o.size, size) * 2.2);
+      let o;
+      if (prev) {
+        o = prev;
+        o.text = o.text + ' ' + w.text;
+        o._flip = { t: now, ink: ((o._flip && now - o._flip.t < 500) ? o._flip.ink : []).concat(ink), keep: o.text.length - w.text.length - 1 };
+      } else {
+        o = { type: 'text', id: uid(), x: lb.minX, y: lb.minY - size * 0.22, text: w.text, color: line[0].color || this.color, size, hand: true };
+        o._flip = { t: now, ink, keep: 0 };
+        this.objects.push(o);
+      }
+      delete o.note; delete o.noteOk;
+      o.text = prettyChemLine(o.text);
+      const th = this.thingOf(o.text);
+      if (th) o.thing = th; else delete o.thing;
+      this.lastText = o;
+      this.flipped = (this.flipped || []).concat(o);
+    }
+    this.page.objects = this.objects.filter((x) => !gone.has(x.id));
+    anim.kick(700);
+    // the new lines are read like typed ones: worked steps, chemistry, the playground
+    const done = this.flipped; this.flipped = null;
+    setTimeout(() => {
+      for (const o of new Set(done)) {
+        if (!this.objects.includes(o)) continue;
+        this.stepCheck(o, true);
+        if (this.role === 'notes') this.app.follow.onText(o, this, false);
+      }
+      this.changed();
+    }, 0);
   }
   // a cluster shaped like a letter or two of handwriting (not a big drawing)
   letterLike(cl) {
@@ -1557,7 +1629,8 @@ export class Board {
       const b = bbox(s.pts);
       const size = Math.max(b.w, b.h) * this.view.s;
       if (size < 34) continue; // letters and digits stay notes
-      const r = snapShape(s.pts);
+      let r = snapShape(s.pts, { open: true });
+      if (r && r.open && size < 90) r = null; // a small open arc is the letter c
       // small closed shapes (wheels, balls) count; small open strokes are writing
       if (r && r.kind === 'line' ? size < 60 : !r && size < 90) continue;
       if (r) {
@@ -1639,7 +1712,7 @@ export class Board {
     const s = cl[0];
     const b = bbox(s.pts);
     if (Math.max(b.w, b.h) * this.view.s < 70) return false;
-    const r = snapShape(s.pts);
+    const r = snapShape(s.pts, { open: Math.max(b.w, b.h) * this.view.s >= 90 });
     if (!r) return false;
     this.checkpoint();
     if (this.role === 'notes' && !s.raw) s.raw = s.pts;

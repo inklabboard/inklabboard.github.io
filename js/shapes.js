@@ -94,7 +94,40 @@ function densify(poly, step = 6) {
 }
 
 // ---------- 2D snapping ----------
-export function snapShape(pts) {
+// a circle drawn quickly often isn't closed: an arc that goes at least ¾ of the way round
+// and stays on one circle is a circle (callers opt in; small ones are the letter c)
+export function arcCircle(pts) {
+  if (pts.length < 8) return null;
+  // least-squares circle fit (Kåsa)
+  let sx = 0, sy = 0;
+  for (const [x, y] of pts) { sx += x; sy += y; }
+  const mx = sx / pts.length, my = sy / pts.length;
+  let suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+  for (const [x, y] of pts) {
+    const u = x - mx, v = y - my;
+    suu += u * u; svv += v * v; suv += u * v; suuu += u * u * u; svvv += v * v * v; suvv += u * v * v; svuu += v * u * u;
+  }
+  const det = suu * svv - suv * suv;
+  if (Math.abs(det) < 1e-9) return null;
+  const A = (suuu + suvv) / 2, B = (svvv + svuu) / 2;
+  const uc = (A * svv - B * suv) / det, vc = (B * suu - A * suv) / det;
+  const cx = mx + uc, cy = my + vc, r = Math.sqrt(uc * uc + vc * vc + (suu + svv) / pts.length);
+  if (!isFinite(r) || r <= 0) return null;
+  let dev = 0;
+  for (const [x, y] of pts) dev += (Math.hypot(x - cx, y - cy) - r) ** 2;
+  dev = Math.sqrt(dev / pts.length) / r;
+  if (dev > 0.13) return null;
+  // how far round it goes: the biggest gap between point angles
+  const angs = pts.map(([x, y]) => Math.atan2(y - cy, x - cx)).sort((a, b) => a - b);
+  let gap = angs[0] + Math.PI * 2 - angs[angs.length - 1];
+  for (let i = 1; i < angs.length; i++) gap = Math.max(gap, angs[i] - angs[i - 1]);
+  if (gap > Math.PI * (dev < 0.08 ? 0.72 : 0.6)) return null; // a clean arc needs ~230°, a wobbly one ~250°
+  // a spiral or a doubled-back scribble isn't a circle: the path is about one turn long
+  const L = pathLength(pts);
+  if (L > Math.PI * 2 * r * 1.35) return null;
+  return { kind: 'circle', open: true, r, pts: sampleEllipse(cx, cy, r, r, 72) };
+}
+export function snapShape(pts, opt) {
   if (pts.length < 4) return null;
   const b = bbox(pts);
   const diag = Math.hypot(b.w, b.h);
@@ -108,7 +141,7 @@ export function snapShape(pts) {
     else if (Math.abs(deg - 90) < 5) c = [a[0], c[1]];
     return { kind: 'line', pts: densify([a, c]) };
   }
-  if (closedness(pts) > 0.22 || L < diag * 2.2) return null;
+  if (closedness(pts) > 0.22 || L < diag * 2.2) return opt && opt.open ? arcCircle(pts) : null;
   const ef = ellipseFit(pts);
   const poly = rdp(pts, diag * 0.06);
   // drop duplicate closing vertex
