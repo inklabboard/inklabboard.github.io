@@ -3,6 +3,10 @@
 //   • closed shapes (circle, box, triangle, polygon, closed blob) become physical objects
 //   • lines and open curves become fixed ramps / ground
 //   • a circle drawn over another shape becomes a wheel on an axle; overlapping shapes weld
+//   • an arrow from one shape to another makes a diagram: the shapes hold still and dots
+//     flow along the arrows (cycles, food chains, flowcharts)
+//   • an arrow from an object into open space is its launch velocity (with a trail)
+//   • writing inside a shape is its label and rides along with it
 //   • grab anything on the left and throw it; erase or undo in the notes and it disappears
 // Physics: Matter.js 0.20 (MIT), loaded from vendor/matter.min.js as window.Matter.
 
@@ -10,14 +14,17 @@ import { bbox, dist, rdp, pointSegDist, easeOut } from './util.js';
 
 const GRAVITY = { earth: 1, moon: 0.165, space: 0 };
 const GRAVITY_LABEL = { earth: '🌍 Earth', moon: '🌙 Moon', space: '🚀 Space' };
-const HOLD_MS = 1400; // new drawings wait a moment so you can keep adding parts (wheels…)
+const HOLD_MS = 1400; // new drawings wait a moment so you can keep adding parts (wheels, arrows…)
+const LAUNCH = 0.055; // arrow length (px) → launch speed (px per physics step)
+const CLOSED = new Set(['circle', 'ellipse', 'rectangle', 'square', 'triangle', 'quadrilateral', 'polygon', 'blob']);
 
 export class Living {
   constructor(app) {
     this.app = app;
     this.M = window.Matter || null;
-    this.entries = new Map(); // stroke id -> { key, body, color, kind, cons: [] }
-    this.ghostFade = new Map(); // stroke id -> { pts, color, t }
+    this.entries = new Map(); // stroke id -> entry
+    this.links = []; // diagram arrows: { arrow, from, to }
+    this.ghostFade = new Map();
     this.lastGhosts = new Map();
     this.paused = false;
     this.gravity = 'earth';
@@ -34,6 +41,7 @@ export class Living {
   get P() { return this.app.playground; }
   get N() { return this.app.notes; }
   enabled() { return !!this.M && this.app.layout === 'notes' && this.app.settings.living !== false; }
+  bodies() { return [...this.entries.values()].filter((e) => e.body); }
 
   // ---------- notes → playground mapping (same relative place, scaled to fit) ----------
   mapper() {
@@ -42,10 +50,12 @@ export class Living {
     const top = 48, bot = 100, pH = Math.max(100, P.H - top - bot);
     const k = Math.min(P.W / Math.max(1, N.W), pH / nH);
     const ox = (P.W - N.W * k) / 2, oy = top + (pH - nH * k) / 2;
-    return (p) => {
+    const f = (p) => {
       const [X, Y] = N.toScreen(p[0], p[1]);
       return P.toWorld(ox + X * k, oy + (Y - nTop) * k);
     };
+    f.k = k * N.view.s / P.view.s; // notes world units → playground world units
+    return f;
   }
 
   // ---------- world bounds ----------
@@ -76,19 +86,18 @@ export class Living {
       Bodies.rectangle(b.x1 + T / 2, b.y1 - 2000, T, 4000 + T, opt),
     ];
     Composite.add(this.engine.world, this.walls);
-    // anything that ended up below the new floor goes back on top of it
-    for (const e of this.entries.values()) if (e.body && !e.body.isStatic && e.body.position.y > b.y1) {
+    for (const e of this.bodies()) if (!e.body.isStatic && e.body.position.y > b.y1) {
       this.M.Body.setPosition(e.body, { x: e.body.position.x, y: b.y1 - 40 });
     }
   }
 
   // ---------- which notes strokes are alive ----------
   eligible() {
-    return this.N.objects.filter((o) => o.type === 'stroke' && o.living);
+    return this.N.objects.filter((o) => o.type === 'stroke' && o.living && o.living !== 'head');
   }
   keyOf(s) {
     const a = s.pts[0], z = s.pts[s.pts.length - 1];
-    return [s.pts.length, a[0].toFixed(1), a[1].toFixed(1), z[0].toFixed(1), z[1].toFixed(1), s.shape || '', s.color].join('|');
+    return [s.living, s.pts.length, a[0].toFixed(1), a[1].toFixed(1), z[0].toFixed(1), z[1].toFixed(1), s.shape || '', s.color, s.arrowHead || '', s.arrowTip || ''].join('|');
   }
   changed() { this.needRecon = true; this.P && this.P.dirty(); }
 
@@ -98,15 +107,13 @@ export class Living {
     this.ensureWalls();
     const { Composite } = this.M;
     const live = this.eligible();
-    const ids = new Set(live.map((s) => s.id));
-    // removed or edited strokes
+    const byId = new Map(live.map((s) => [s.id, s]));
+    let changed = false;
     for (const [id, e] of this.entries) {
-      const s = live.find((x) => x.id === id);
-      if (!ids.has(id) || (s && this.keyOf(s) !== e.key)) this.removeEntry(id);
+      const s = byId.get(id);
+      if (!s || this.keyOf(s) !== e.key) { this.removeEntry(id); changed = true; }
     }
-    // new ones, built together as one batch so their parts can connect
     const fresh = live.filter((s) => !this.entries.has(s.id));
-    if (!fresh.length) return;
     const map = this.mapper();
     const now = performance.now();
     const made = [];
@@ -115,12 +122,15 @@ export class Living {
       if (!e) continue;
       e.born = now;
       this.entries.set(s.id, e);
-      Composite.add(this.engine.world, e.body);
+      if (e.body) Composite.add(this.engine.world, e.body);
       made.push(e);
     }
-    // keep recent drawings (this batch and the one before) still for a moment
-    for (const e of this.entries.values()) if (!e.static && now - e.born < HOLD_MS * 2) this.hold(e, now);
-    this.connect(made);
+    if (made.length) {
+      changed = true;
+      for (const e of this.entries.values()) if (e.body && !e.static && !e.node && now - e.born < HOLD_MS * 2) this.hold(e, now);
+      this.connect(made.filter((e) => e.body));
+    }
+    if (changed) this.classify();
     this.P.dirty();
   }
   removeEntry(id) {
@@ -131,23 +141,34 @@ export class Living {
       Composite.remove(this.engine.world, c);
       for (const o of this.entries.values()) o.cons = o.cons.filter((x) => x !== c);
     }
-    Composite.remove(this.engine.world, e.body);
-    if (this.grabbed && this.grabbed.body === e.body) this.release();
+    if (e.body) Composite.remove(this.engine.world, e.body);
+    if (this.grabbed && e.body && this.grabbed.body === e.body) this.release();
     this.entries.delete(id);
   }
   reset() {
     for (const id of [...this.entries.keys()]) this.removeEntry(id);
+    this.links = [];
     this.needRecon = true;
     this.P.dirty();
   }
 
-  // ---------- building bodies ----------
+  // ---------- building ----------
   build(s, map) {
     const { Bodies, Body, Vertices } = this.M;
     const pts = s.pts.map(map);
+    const color = s.color || '#ffffff';
+    const base = { key: this.keyOf(s), color, cons: [], strokeId: s.id, src: bbox(s.pts) };
+    if (s.living === 'arrow') {
+      // shaft from tail to tip
+      let shaft = s.arrowTip != null ? pts.slice(0, s.arrowTip + 1) : pts.slice();
+      if (s.arrowHead === 'start') shaft.reverse();
+      const sh = s.arrowTip != null ? s.pts.slice(0, s.arrowTip + 1) : s.pts.slice();
+      if (s.arrowHead === 'start') sh.reverse();
+      shaft = rdp(shaft, 1.5);
+      return { ...base, kind: 'arrow', body: null, static: true, shaft, tailN: sh[0], tipN: sh[sh.length - 1] };
+    }
     const b = bbox(pts);
     const size = Math.max(b.w, b.h);
-    const color = s.color || '#ffffff';
     const opt = { friction: 0.35, frictionStatic: 0.6, frictionAir: 0.004, restitution: 0.2, density: 0.0012, slop: 0.04 };
     const closed = dist(pts[0], pts[pts.length - 1]) < Math.max(12, size * 0.2);
     let body, kind = s.shape || (closed ? 'blob' : 'curve');
@@ -160,7 +181,6 @@ export class Living {
       const len = Math.max(8, dist(a, z));
       body = Bodies.rectangle((a[0] + z[0]) / 2, (a[1] + z[1]) / 2, len, 5, { isStatic: true, friction: 0.5, angle: Math.atan2(z[1] - a[1], z[0] - a[0]) });
     } else if (kind === 'curve') {
-      // open freehand curve → fixed terrain made of short segments
       const simp = rdp(pts, 3);
       const parts = [];
       for (let i = 0; i < simp.length - 1; i++) {
@@ -174,46 +194,88 @@ export class Living {
       body.friction = 0.5;
       body._simp = simp;
     } else {
-      // triangle / quadrilateral / polygon / ellipse / closed blob → convex hull
-      let verts = Vertices.hull(pts.map(([x, y]) => ({ x, y })));
+      const verts = Vertices.hull(pts.map(([x, y]) => ({ x, y })));
       if (verts.length < 3 || Math.abs(Vertices.area(verts)) < 30) return null;
       const c = Vertices.centre(verts);
       body = Bodies.fromVertices(c.x, c.y, [verts], opt);
       if (!body) return null;
-      // fromVertices recentres on the centre of mass; put it back where it was drawn
       const vb = bbox(verts.map((v) => [v.x, v.y]));
-      const bb = body.bounds;
-      Body.translate(body, { x: vb.minX - bb.min.x, y: vb.minY - bb.min.y });
+      Body.translate(body, { x: vb.minX - body.bounds.min.x, y: vb.minY - body.bounds.min.y });
     }
     body.label = 'living';
-    return { key: this.keyOf(s), body, color, kind, cons: [], static: body.isStatic, strokeId: s.id };
+    return { ...base, kind, body, static: body.isStatic, home: { x: body.position.x, y: body.position.y, a: body.angle } };
   }
 
   hold(e, now) {
-    const { Body } = this.M;
     if (e.held) { e.holdUntil = now + HOLD_MS; return; }
-    if (e.body.isStatic) return;
+    if (!e.body || e.body.isStatic) return;
     e.held = true;
     e.holdUntil = now + HOLD_MS;
-    Body.setStatic(e.body, true);
+    this.M.Body.setStatic(e.body, true);
   }
   releaseHolds(now) {
     const { Body, Sleeping } = this.M;
-    const held = [...this.entries.values()].filter((e) => e.held);
-    if (!held.length) return;
-    // a batch is released together, when the last part's hold runs out
-    if (held.some((e) => e.holdUntil > now)) return;
+    const held = this.bodies().filter((e) => e.held);
+    if (!held.length || held.some((e) => e.holdUntil > now)) return;
     for (const e of held) {
       e.held = false;
+      if (e.node) continue;
       Body.setStatic(e.body, false);
       Sleeping.set(e.body, false);
+      if (e.launch) { Body.setVelocity(e.body, e.launch); e.trail = []; }
     }
+  }
+
+  // arrows decide what things are: diagram nodes, launched objects, or plain arrows
+  classify() {
+    const { Body, Sleeping } = this.M;
+    const arrows = [...this.entries.values()].filter((e) => e.kind === 'arrow');
+    const shapes = this.bodies().filter((e) => CLOSED.has(e.kind));
+    const pad = 14 / Math.max(0.3, this.N.view.s);
+    const at = (p) => shapes.find((e) => p[0] > e.src.minX - pad && p[0] < e.src.maxX + pad && p[1] > e.src.minY - pad && p[1] < e.src.maxY + pad);
+    const nodes = new Set();
+    this.links = [];
+    for (const e of shapes) delete e.launch;
+    for (const a of arrows) {
+      const from = at(a.tailN), to = at(a.tipN);
+      a.role = 'plain';
+      if (from && to && from !== to) { a.role = 'link'; this.links.push({ arrow: a, from, to }); nodes.add(from); nodes.add(to); }
+      else if (from && !to) {
+        a.role = 'launch';
+        const [t0, t1] = [a.shaft[0], a.shaft[a.shaft.length - 1]];
+        from.launch = { x: (t1[0] - t0[0]) * LAUNCH, y: (t1[1] - t0[1]) * LAUNCH };
+        a.target = from;
+      }
+    }
+    for (const e of shapes) {
+      const was = !!e.node;
+      e.node = nodes.has(e);
+      if (e.node && !was) {
+        // diagrams stand still where they were drawn
+        Body.setStatic(e.body, true);
+        Body.setPosition(e.body, { x: e.home.x, y: e.home.y });
+        Body.setAngle(e.body, e.home.a);
+        e.held = false;
+      } else if (!e.node && was) {
+        Body.setStatic(e.body, false);
+        Sleeping.set(e.body, false);
+      }
+    }
+    // a new launch arrow on something already resting: send it back and launch it again
+    for (const e of shapes) if (e.launch && !e.held && !e.node && !e.launched) {
+      Body.setStatic(e.body, true);
+      Body.setPosition(e.body, { x: e.home.x, y: e.home.y });
+      Body.setAngle(e.body, e.home.a);
+      Body.setVelocity(e.body, { x: 0, y: 0 });
+      e.held = true; e.holdUntil = performance.now() + 500;
+    }
+    for (const e of shapes) e.launched = !!e.launch;
   }
 
   // wheels on axles, welded shapes, pins to fixed lines
   connect(made) {
     const { Constraint, Composite, Vertices, Body } = this.M;
-    const all = [...this.entries.values()];
+    const all = this.bodies();
     const touching = (a, b, slack) => {
       const A = a.body.bounds, B = b.body.bounds;
       return A.min.x - slack < B.max.x && B.min.x - slack < A.max.x && A.min.y - slack < B.max.y && B.min.y - slack < A.max.y;
@@ -243,21 +305,19 @@ export class Living {
         const circle = e.kind === 'circle' ? e : o.kind === 'circle' ? o : null;
         const other = circle === e ? o : e;
         if (circle && other.kind !== 'circle') {
-          // circle whose centre sits on/in the other shape → axle at the circle's centre
           const c = circle.body.position, r = circle.body.circleRadius;
           const verts = other.body.parts.length > 1 ? other.body.parts.slice(1).flatMap((p) => p.vertices) : other.body.vertices;
           const inside = other.body.parts.length > 1 ? false : Vertices.contains(other.body.vertices, c);
           let near = Infinity;
           for (let i = 0; i < verts.length; i++) { const a = verts[i], z = verts[(i + 1) % verts.length]; near = Math.min(near, pointSegDist([c.x, c.y], [a.x, a.y], [z.x, z.y])); }
           if (inside || near < r * 0.75) {
-            if (other.static) link(circle, null, { x: c.x, y: c.y }); // pinned to a fixed line: a pulley / windmill
+            if (other.static) link(circle, null, { x: c.x, y: c.y });
             else { link(other, circle, { x: c.x, y: c.y }); sameGroup(other, circle); }
             circle.axle = true;
           }
           continue;
         }
         if (!e.static && !o.static && e.kind !== 'circle' && o.kind !== 'circle' && Math.min(e.body.area, o.body.area) > 60) {
-          // two overlapping solid shapes weld into one (two pins keep it rigid)
           const A = e.body.bounds, B = o.body.bounds;
           const ix0 = Math.max(A.min.x, B.min.x), ix1 = Math.min(A.max.x, B.max.x), iy0 = Math.max(A.min.y, B.min.y), iy1 = Math.min(A.max.y, B.max.y);
           if (ix1 - ix0 < 3 && iy1 - iy0 < 3) continue;
@@ -275,7 +335,6 @@ export class Living {
   // ---------- simulation ----------
   step(now) {
     if (!this.enabled()) return;
-    // boards resized (window, layout, full screen): put the drawings back where they belong
     const sig = [this.P.W, this.P.H, this.N.W, this.N.H].map(Math.round).join(',');
     if (sig !== this.sizeSig) {
       const had = this.sizeSig;
@@ -287,32 +346,39 @@ export class Living {
     this.releaseHolds(now);
     const { Engine } = this.M;
     if (!this.lastStep) this.lastStep = now;
-    let dt = Math.min(100, now - this.lastStep);
+    const dt = Math.min(100, now - this.lastStep);
     this.lastStep = now;
     if (this.paused) return;
     this.acc += dt;
     let n = 0;
     while (this.acc >= 1000 / 60 && n < 4) { Engine.update(this.engine, 1000 / 60); this.acc -= 1000 / 60; n++; }
     if (n === 4) this.acc = 0;
+    // trails of launched things
+    for (const e of this.bodies()) if (e.trail && !e.body.isSleeping && !e.body.isStatic) {
+      const p = e.body.position, last = e.trail[e.trail.length - 1];
+      if (!last || Math.hypot(p.x - last[0], p.y - last[1]) > 6) e.trail.push([p.x, p.y]);
+      if (e.trail.length > 400) e.trail.shift();
+    }
   }
-  // keep animating while something moves
   active() {
     if (!this.enabled()) return false;
     if (this.grabbed || this.ghostFade.size || this.lastGhosts.size) return true;
-    for (const e of this.entries.values()) if (e.held || (!e.body.isStatic && !e.body.isSleeping)) return !this.paused || !!this.grabbed;
+    if (this.paused) return false;
+    if (this.links.length) return true; // flowing diagram arrows
+    for (const e of this.bodies()) if (e.held || (!e.body.isStatic && !e.body.isSleeping)) return true;
     return false;
   }
 
   // ---------- grabbing on the playground ----------
   grab(wx, wy) {
     if (!this.enabled() || this.paused) return false;
-    const { Query, Constraint, Composite, Sleeping } = this.M;
-    const bodies = [...this.entries.values()].filter((e) => !e.body.isStatic || e.held).map((e) => e.body);
-    const hit = Query.point(bodies, { x: wx, y: wy })[0];
+    const { Query, Constraint, Composite, Sleeping, Body } = this.M;
+    const cands = this.bodies().filter((e) => !e.node && (!e.body.isStatic || e.held));
+    const hit = Query.point(cands.map((e) => e.body), { x: wx, y: wy })[0];
     if (!hit) return false;
     const body = hit.parent || hit;
-    const ent = [...this.entries.values()].find((e) => e.body === body);
-    if (ent && ent.held) { ent.held = false; this.M.Body.setStatic(body, false); }
+    const ent = cands.find((e) => e.body === body);
+    if (ent && ent.held) { ent.held = false; Body.setStatic(body, false); }
     const dx = wx - body.position.x, dy = wy - body.position.y, c = Math.cos(-body.angle), s = Math.sin(-body.angle);
     const con = Constraint.create({ pointA: { x: wx, y: wy }, bodyB: body, pointB: { x: dx * c - dy * s, y: dx * s + dy * c }, stiffness: 0.12, damping: 0.08, length: 0 });
     Composite.add(this.engine.world, con);
@@ -337,12 +403,11 @@ export class Living {
   setGravity(g) {
     this.gravity = g;
     this.engine.gravity.y = GRAVITY[g];
-    for (const e of this.entries.values()) if (!e.body.isStatic) this.M.Sleeping.set(e.body, false);
+    for (const e of this.bodies()) if (!e.body.isStatic) this.M.Sleeping.set(e.body, false);
     this.P.dirty();
   }
   nudgeAll() {
-    // a little shake: wakes everything up (handy in space)
-    for (const e of this.entries.values()) if (!e.body.isStatic) {
+    for (const e of this.bodies()) if (!e.body.isStatic) {
       this.M.Sleeping.set(e.body, false);
       this.M.Body.setVelocity(e.body, { x: (Math.random() - 0.5) * 6, y: -3 - Math.random() * 4 });
       this.M.Body.setAngularVelocity(e.body, (Math.random() - 0.5) * 0.2);
@@ -357,28 +422,39 @@ export class Living {
     const now = performance.now();
     this.drawGhosts(ctx, now);
     if (!this.entries.size) { this.syncBar(); return; }
+    const map = this.mapper();
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    // ground line
-    const [, fy] = P.toScreen(0, this.floorY);
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1; ctx.setLineDash([2, 6]);
-    ctx.beginPath(); ctx.moveTo(14, fy + 0.5); ctx.lineTo(P.W - 14, fy + 0.5); ctx.stroke(); ctx.setLineDash([]);
     const s = P.view.s;
-    for (const e of this.entries.values()) {
+    if (this.bodies().some((e) => !e.node)) {
+      const [, fy] = P.toScreen(0, this.floorY);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1; ctx.setLineDash([2, 6]);
+      ctx.beginPath(); ctx.moveTo(14, fy + 0.5); ctx.lineTo(P.W - 14, fy + 0.5); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // trails
+    for (const e of this.bodies()) if (e.trail && e.trail.length > 1) {
+      ctx.strokeStyle = hexA(e.color, 0.5); ctx.lineWidth = 1.5; ctx.setLineDash([2, 5]);
+      ctx.beginPath();
+      e.trail.forEach((p, i) => { const [X, Y] = P.toScreen(p[0], p[1]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    // arrows (under the shapes so the heads meet the edges cleanly)
+    for (const e of this.entries.values()) if (e.kind === 'arrow') this.drawArrow(ctx, e, now);
+    for (const e of this.bodies()) {
       const B = e.body;
       const grow = easeOut((now - e.born) / 380);
       ctx.globalAlpha = 0.35 + 0.65 * grow;
       ctx.strokeStyle = e.color;
-      ctx.fillStyle = hexA(e.color, e.static ? 0 : 0.13);
-      ctx.lineWidth = (e.static ? 3 : 2) * Math.max(0.6, s);
+      let glow = 0;
+      if (e.node) for (const l of this.links) if (l.to === e) glow = Math.max(glow, this.arrivalGlow(l, now));
+      ctx.fillStyle = hexA(e.color, e.static && !e.node ? 0 : 0.13 + 0.25 * glow);
+      ctx.lineWidth = (e.static && !e.node ? 3 : 2) * Math.max(0.6, s);
       if (e.held) { ctx.setLineDash([5, 4]); ctx.lineDashOffset = -now / 40; }
       if (e.kind === 'circle') {
         const [X, Y] = P.toScreen(B.position.x, B.position.y), r = B.circleRadius * s;
         ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        // a spoke so you can see it roll
-        ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + Math.cos(B.angle) * r, Y + Math.sin(B.angle) * r); ctx.stroke();
+        if (!e.node) { ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + Math.cos(B.angle) * r, Y + Math.sin(B.angle) * r); ctx.stroke(); }
       } else if (e.kind === 'curve' && B.parts.length > 1) {
-        // fixed terrain: draw the smooth simplified curve
         ctx.beginPath();
         B._simp.forEach((p, i) => { const [X, Y] = P.toScreen(p[0], p[1]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
         ctx.stroke();
@@ -392,17 +468,17 @@ export class Living {
         }
       }
       ctx.setLineDash([]);
+      if (CLOSED.has(e.kind)) this.drawLabels(ctx, e, map);
       ctx.globalAlpha = 1;
     }
     // axles
-    for (const e of this.entries.values()) for (const c of e.cons) {
+    for (const e of this.bodies()) for (const c of e.cons) {
       if (!c._axle) continue;
-      const p = this.M.Constraint.pointBWorld ? (c.bodyB ? this.M.Constraint.pointBWorld(c) : c.pointB) : c.pointB;
+      const p = c.bodyB ? this.M.Constraint.pointBWorld(c) : c.pointB;
       const [X, Y] = P.toScreen(p.x, p.y);
       ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(X, Y, 3.2, 0, 7); ctx.fill(); ctx.stroke();
     }
-    // the hand
     if (this.grabbed) {
       const c = this.grabbed.con, a = c.pointA, b = this.M.Constraint.pointBWorld(c);
       const [ax, ay] = P.toScreen(a.x, a.y), [bx, by] = P.toScreen(b.x, b.y);
@@ -412,6 +488,103 @@ export class Living {
     }
     ctx.restore();
     this.syncBar();
+  }
+
+  drawArrow(ctx, e, now) {
+    const P = this.P;
+    const pts = e.shaft.map((p) => P.toScreen(p[0], p[1]));
+    if (pts.length < 2) return;
+    const launch = e.role === 'launch';
+    const t = e.target;
+    const fade = launch && t && t.trail && t.trail.length > 3 ? 0.3 : 1;
+    ctx.globalAlpha = fade * easeOut((now - e.born) / 380);
+    ctx.strokeStyle = e.color; ctx.fillStyle = e.color;
+    ctx.lineWidth = 2 * Math.max(0.6, P.view.s);
+    if (launch) ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    pts.forEach(([X, Y], i) => (i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y)));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // head
+    const [tx, ty] = pts[pts.length - 1];
+    let j = pts.length - 2;
+    while (j > 0 && Math.hypot(tx - pts[j][0], ty - pts[j][1]) < 10) j--;
+    const ang = Math.atan2(ty - pts[j][1], tx - pts[j][0]), L = 11;
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx - L * Math.cos(ang - 0.42), ty - L * Math.sin(ang - 0.42));
+    ctx.lineTo(tx - L * Math.cos(ang + 0.42), ty - L * Math.sin(ang + 0.42));
+    ctx.closePath(); ctx.fill();
+    if (launch) {
+      ctx.font = 'italic 15px "Times New Roman", serif';
+      ctx.fillText('v', tx + 6, ty - 6);
+    }
+    // flowing dots along diagram links
+    if (e.role === 'link' && !this.paused) {
+      const segs = [];
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push(l); total += l; }
+      const gap = 34, speed = 70;
+      const off = ((now / 1000) * speed) % gap;
+      for (let d = off; d < total - 12; d += gap) {
+        let rem = d, i = 0;
+        while (i < segs.length - 1 && rem > segs[i]) { rem -= segs[i]; i++; }
+        const f = segs[i] ? rem / segs[i] : 0;
+        const X = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, Y = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f;
+        ctx.beginPath(); ctx.arc(X, Y, 3.4, 0, 7);
+        ctx.fillStyle = '#ffd23f'; ctx.fill();
+      }
+      e._len = total;
+    }
+    ctx.globalAlpha = 1;
+  }
+  // a soft pulse on a node each time a dot arrives
+  arrivalGlow(l, now) {
+    const gap = 34, speed = 70, total = l.arrow._len || 0;
+    if (!total) return 0;
+    const phase = (((now / 1000) * speed - (total - 12)) % gap + gap) % gap;
+    return Math.max(0, 1 - phase / 14) * 0.6;
+  }
+
+  // writing inside a shape (in the notes) is its label and moves with it
+  drawLabels(ctx, e, map) {
+    const N = this.N, P = this.P, B = e.body;
+    const b = e.src, inset = Math.min(b.w, b.h) * 0.04;
+    const inside = (x, y) => x > b.minX + inset && x < b.maxX - inset && y > b.minY + inset && y < b.maxY - inset;
+    const dx = B.position.x - e.home.x, dy = B.position.y - e.home.y, da = B.angle - e.home.a;
+    const c = Math.cos(da), sn = Math.sin(da);
+    const place = (p) => {
+      const q = map(p);
+      const rx = q[0] - e.home.x, ry = q[1] - e.home.y;
+      return P.toScreen(e.home.x + dx + rx * c - ry * sn, e.home.y + dy + rx * sn + ry * c);
+    };
+    let any = false;
+    for (const o of N.objects) {
+      if (o.type === 'stroke' && !o.living && !o.hl) {
+        const ob = bbox(o.pts);
+        if (!inside(ob.cx, ob.cy) || Math.max(ob.w, ob.h) > Math.max(b.w, b.h) * 0.9) continue;
+        if (!any) { ctx.save(); any = true; }
+        ctx.strokeStyle = o.color || '#ffffff';
+        ctx.lineWidth = Math.max(1.2, (o.width || 2) * map.k * P.view.s);
+        ctx.beginPath();
+        o.pts.forEach((p, i) => { const [X, Y] = place(p); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
+        ctx.stroke();
+      } else if (o.type === 'text' && o.text && !o._editing) {
+        const lines = o.text.split('\n');
+        const w = lines.reduce((m, l) => Math.max(m, l.length), 0) * o.size * 0.55, h = o.size * 1.25 * lines.length;
+        if (!inside(o.x + w / 2, o.y + h / 2)) continue;
+        if (!any) { ctx.save(); any = true; }
+        const [X, Y] = place([o.x, o.y]);
+        ctx.save();
+        ctx.translate(X, Y); ctx.rotate(da);
+        ctx.fillStyle = o.color || '#ffffff';
+        ctx.font = `${o.size * map.k * P.view.s}px "Segoe UI", system-ui, sans-serif`;
+        ctx.textBaseline = 'top';
+        lines.forEach((l, i) => ctx.fillText(l, 0, i * o.size * 1.25 * map.k * P.view.s));
+        ctx.restore();
+      }
+    }
+    if (any) ctx.restore();
   }
 
   // strokes still being drawn / waiting to be recognized show up on the left right away
@@ -424,9 +597,8 @@ export class Living {
     for (const p of N.pending || []) {
       if (now - p.t > delay) continue;
       const s = N.find(p.id);
-      if (s && s.type === 'stroke') cur.set(s.id, { pts: s.pts, color: s.color });
+      if (s && s.type === 'stroke' && !s.living) cur.set(s.id, { pts: s.pts, color: s.color });
     }
-    // strokes that stopped being ghosts fade out (unless they came alive)
     for (const [id, g] of this.lastGhosts) {
       if (cur.has(id) || this.entries.has(id)) continue;
       const s = N.find(id);
@@ -436,11 +608,10 @@ export class Living {
     this.lastGhosts = cur;
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    const k = this.mapScale();
     const stroke = (pts, color, alpha) => {
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(1.5, 2 * k * P.view.s);
+      ctx.lineWidth = Math.max(1.5, 2 * map.k * P.view.s);
       ctx.beginPath();
       pts.forEach((p, i) => { const [X, Y] = P.toScreen(p[0], p[1]); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); });
       ctx.stroke();
@@ -453,12 +624,8 @@ export class Living {
     }
     ctx.restore();
   }
-  mapScale() {
-    const N = this.N, P = this.P;
-    return Math.min(P.W / Math.max(1, N.W), Math.max(100, P.H - 148) / Math.max(100, N.H - 110));
-  }
 
-  // ---------- little control pill (pause / reset / gravity) ----------
+  // ---------- little control pill (pause / nudge / gravity / reset) ----------
   syncBar() {
     const P = this.P;
     let bar = P.el.querySelector('.livebar');

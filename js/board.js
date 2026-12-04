@@ -2,7 +2,7 @@
 // undo/redo, and the Smart Pen that turns handwriting into graphs and sketches
 // into 3D solids.
 
-import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, escapeHtml } from './util.js';
+import { bbox, box, unionBox, boxGap, median, uid, pointInPoly, quat, clamp, escapeHtml, rdp, dist, pathLength } from './util.js';
 import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
@@ -1078,7 +1078,7 @@ export class Board {
     const S = this.app.settings;
     const consumed = new Set();
     let did = false;
-    for (const cl of this.clusters(strokes)) {
+    for (let cl of this.clusters(strokes)) {
       // ---- math ----
       if (S.math) {
         const mathRes = this.tryMath(cl, manual);
@@ -1104,6 +1104,16 @@ export class Board {
           this.toast(`Recognized <b>${SOLID_KINDS[r.kind].name}</b> ${SOLID_KINDS[r.kind].zh} — ${H === this ? 'drag to rotate' : 'shown in the playground ←'}`);
           did = true;
           continue;
+        }
+      }
+      // ---- arrows (living drawings: diagrams and launch arrows) ----
+      if (this.livingOn()) {
+        const used = this.findArrows(cl);
+        if (used.length) {
+          used.forEach((id) => consumed.add(id));
+          did = true;
+          cl = cl.filter((x) => !used.includes(x.id));
+          if (!cl.length) continue;
         }
       }
       // ---- 2D shapes ----
@@ -1140,6 +1150,62 @@ export class Board {
       }
       return false;
     });
+  }
+  // arrows: a shaft with a small V head at one end (two strokes), or drawn in one go
+  findArrows(cl) {
+    const used = [];
+    const vs = this.view.s;
+    const sizeOf = (x) => { const b = bbox(x.pts); return Math.max(b.w, b.h) * vs; };
+    let saved = false;
+    const save = () => { if (!saved) { this.checkpoint(); saved = true; } };
+    for (const sh of cl) {
+      if (sh.living || sh.hl || used.includes(sh.id)) continue;
+      const L = pathLength(sh.pts) * vs;
+      if (L < 50) continue;
+      const a = sh.pts[0], z = sh.pts[sh.pts.length - 1];
+      for (const h of cl) {
+        if (h === sh || h.living || h.hl || used.includes(h.id)) continue;
+        const hs = sizeOf(h);
+        if (hs < 6 || hs > Math.max(44, L * 0.45)) continue;
+        const v = rdp(h.pts, Math.max(2, hs * 0.18) / vs);
+        if (v.length !== 3) continue;
+        const [p0, ap, p2] = v;
+        const u1 = [p0[0] - ap[0], p0[1] - ap[1]], u2 = [p2[0] - ap[0], p2[1] - ap[1]];
+        const ang = Math.acos(Math.max(-1, Math.min(1, (u1[0] * u2[0] + u1[1] * u2[1]) / ((Math.hypot(...u1) * Math.hypot(...u2)) || 1)))) * 180 / Math.PI;
+        if (ang < 15 || ang > 135) continue;
+        const near = Math.max(16, hs * 0.9) / vs;
+        const dEnd = dist(ap, z), dStart = dist(ap, a);
+        const end = dEnd < near && dEnd <= dStart ? 'end' : dStart < near ? 'start' : null;
+        if (!end) continue;
+        save();
+        sh.living = 'arrow'; sh.arrowHead = end; delete sh.arrowTip; delete sh.shape;
+        h.living = 'head'; h.arrowOf = sh.id;
+        used.push(sh.id, h.id);
+        break;
+      }
+    }
+    for (const sh of cl) {
+      if (sh.living || sh.hl || used.includes(sh.id)) continue;
+      const pts = sh.pts;
+      if (pathLength(pts) * vs < 60 || pts.length < 8) continue;
+      // the tip is the point farthest from where the pen started
+      let ti = 0, far = -1;
+      for (let i = 0; i < pts.length; i++) { const d = dist(pts[i], pts[0]); if (d > far) { far = d; ti = i; } }
+      if (ti > pts.length - 4 || ti < 3) continue;
+      const shaftL = pathLength(pts.slice(0, ti + 1)), tail = pts.slice(ti), tailL = pathLength(tail);
+      const reach = Math.max(...tail.map((p) => dist(p, pts[ti])));
+      if (tailL < shaftL * 0.12 || reach > shaftL * 0.45 || reach * vs < 7) continue;
+      // the barbs point back toward the start
+      const back = pts[Math.max(0, ti - Math.max(2, Math.round(ti * 0.15)))];
+      const dir = [pts[ti][0] - back[0], pts[ti][1] - back[1]];
+      const fp = tail.reduce((m, p) => (dist(p, pts[ti]) > dist(m, pts[ti]) ? p : m), tail[0]);
+      if ((fp[0] - pts[ti][0]) * dir[0] + (fp[1] - pts[ti][1]) * dir[1] >= 0) continue;
+      save();
+      sh.living = 'arrow'; sh.arrowTip = ti; delete sh.arrowHead; delete sh.shape;
+      used.push(sh.id);
+    }
+    if (used.length) this.dirty();
+    return used;
   }
   // strokes in a cluster that look like drawings (not handwriting) become living drawings
   makeLiving(cl) {

@@ -1,5 +1,5 @@
 // Offline cache for the app shell (works on GitHub Pages under any sub-path).
-const CACHE = 'inklab-v10';
+const CACHE = 'inklab-v11';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/board.js', 'js/follow.js', 'js/living.js', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
