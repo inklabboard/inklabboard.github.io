@@ -5,7 +5,8 @@
 
 import { getEq, addCurve, syncParams, newGraph } from './graph.js';
 import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
-import { uid } from './util.js';
+import { uid, anim } from './util.js';
+import { findFractions, newFractionPanel } from './fraction.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
 import { findChem, newChem } from './chem.js';
@@ -196,20 +197,21 @@ export class Follower {
     this.unlink(o);
     if (removed || !o.text) { P.changed(); this.arrange(); return; }
     const link = { curves: [], solids: [], color: null };
+    this._ny = o.y || 0;
     this._step = o.noteOk; // set when the line was checked as a step under an equation
     let made = null;
     let why = null;
     for (const raw of o.text.split('\n')) {
       const line = raw.trim();
       if (!line) continue;
-      const n0 = link.curves.length + link.solids.length + (link.points ? link.points.length : 0);
+      const n0 = link.curves.length + link.solids.length + (link.points ? link.points.length : 0) + (link.fracs ? link.fracs.length : 0);
       const r = this.followLine(line, link);
       if (r) made = r;
       // a line meant as a graph that could not be drawn says why, instead of doing nothing
-      if (!r && n0 === link.curves.length + link.solids.length + (link.points ? link.points.length : 0)) why = mathTrouble(line) || why;
+      if (!r && n0 === link.curves.length + link.solids.length + (link.points ? link.points.length : 0) + (link.fracs ? link.fracs.length : 0)) why = mathTrouble(line) || why;
     }
     if (why) notes.toast(why, 6000);
-    if (link.curves.length || link.solids.length || (link.points && link.points.length) || link.stepOf) {
+    if (link.curves.length || link.solids.length || (link.points && link.points.length) || (link.fracs && link.fracs.length) || link.stepOf) {
       link.color = link.color || LINK_COLORS[(notes.objects.filter((x) => x.link).length) % LINK_COLORS.length];
       o.link = link;
     } else delete o.link;
@@ -242,6 +244,21 @@ export class Follower {
       link.chem = true;
       link.color = link.color || '#3ddc97';
       return o;
+    }
+    // fractions, divisions and decimals ("1/4", "2÷8", "=.25") → bars on one shared panel
+    const fr = findFractions(line);
+    if (fr) {
+      let F = [...P.objects].reverse().find((x) => x.type === 'fraction');
+      if (!F) { F = newFractionPanel(uid); P.objects.push(F); }
+      link.color = link.color || LINK_COLORS[F.rows.length % LINK_COLORS.length];
+      link.fracs = link.fracs || [];
+      fr.forEach((r, k) => {
+        const id = uid();
+        F.rows.push({ ...r, id, ny: this._ny || 0, k, color: link.color, _born: performance.now() });
+        link.fracs.push({ g: F.id, r: id });
+      });
+      anim.kick(900);
+      return F;
     }
     // an equation with one unknown ("2x + 3 = 7") → a balance scale
     const lin = linearInfo(line.replace(/^[^=:]*:\s*/, (m) => (/[a-z]{3,}/i.test(m) ? '' : m)));
@@ -375,9 +392,13 @@ export class Follower {
       const G = P.find(g);
       if (G && G.points) G.points = G.points.filter((x) => x.id !== p);
     }
+    for (const { g, r } of L.fracs || []) {
+      const F = P.find(g);
+      if (F && F.rows) F.rows = F.rows.filter((x) => x.id !== r);
+    }
     if (L.stepOf) { const B = P.find(L.stepOf.id); if (B) B.eq = L.stepOf.eq; }
     const ids = new Set(L.solids || []);
-    P.page.objects = P.objects.filter((x) => !ids.has(x.id) && !(x.type === 'graph' && !x.curves.length && !(x.points && x.points.length) && [...L.curves, ...(L.points || [])].some((k) => k.g === x.id)));
+    P.page.objects = P.objects.filter((x) => !ids.has(x.id) && !(x.type === 'graph' && !x.curves.length && !(x.points && x.points.length) && [...L.curves, ...(L.points || [])].some((k) => k.g === x.id)) && !(x.type === 'fraction' && !x.rows.length));
     if (P.active && !P.find(P.active)) P.setActive(null);
   }
 
@@ -398,7 +419,7 @@ export class Follower {
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
     // newest of each panel kind is shown; older ones wait off to the side
-    const PANEL_TYPES = ['graph', 'balance', 'quantum', 'chem'];
+    const PANEL_TYPES = ['graph', 'balance', 'fraction', 'quantum', 'chem'];
     // (two quantum panels may stay up together: lessons compare them — box vs oscillator)
     const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' || t === 'chem' ? -2 : -1))
       .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
@@ -429,6 +450,7 @@ export class Follower {
         if (o.type === 'graph') { w = Math.min(c.w, 680, c.h * 1.35); h = Math.min(c.h, w * 0.8); }
         else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
         else if (o.type === 'chem') { w = Math.min(c.w, 680); h = Math.min(c.h, Math.max(320, w * 0.68)); }
+        else if (o.type === 'fraction') { w = Math.min(c.w, 620); h = Math.min(c.h, Math.max(200, 70 + o.rows.length * 46)); }
         else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
         Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
       });

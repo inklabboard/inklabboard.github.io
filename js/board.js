@@ -19,6 +19,7 @@ import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS }
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
 import { toolkit } from './tools.js';
+import { drawFractions } from './fraction.js';
 import { fmtNum } from './mathparse.js';
 
 export const COLORS = ['#ffffff', '#ff5a5f', '#ffd23f', '#3ddc97', '#4aa3ff', '#c08bff', '#ff9f43', '#111111'];
@@ -452,6 +453,7 @@ export class Board {
       case 'solid': return this.drawSolidObj(o);
       case 'text': return this.drawText(o);
       case 'tag': return this.drawTag(o);
+      case 'fraction': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawFractions(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'balance': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawBalance(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'quantum': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawQuantum(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'chem': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawChem(this.ctx, o, x, y, w, h, performance.now()); return; }
@@ -695,7 +697,7 @@ export class Board {
         const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
         return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
       }
-      case 'graph': case 'quantum': case 'chem': case 'balance': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'graph': case 'quantum': case 'chem': case 'balance': case 'fraction': return box(o.x, o.y, o.x + o.w, o.y + o.h);
       case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
       case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
       case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }

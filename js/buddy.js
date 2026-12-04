@@ -62,7 +62,7 @@ export function respond(text, memo, prev = null) {
   if (has(/^(ok|okay|cool|nice|awesome|wow|great|yay|amazing)!*$/)) return { say: pick(['😄', 'Right?! ✨', '🙌']), mood: 'happy' };
   if (has(/\b(good job|well done|you'?re (smart|cool|awesome|great))\b/)) return { say: 'Thank you! You are too 🌟', mood: 'love' };
   // numbers: count them
-  const n = /^\d{1,3}$/.test(t) ? parseInt(t, 10) : NUM[t];
+  const n = /^\d{1,3}$/.test(raw) ? parseInt(raw, 10) : /\d/.test(t) ? null : NUM[t]; // ".25" or "1/4" is not a count
   if (n != null) return { say: n <= 20 ? `${n}! Let's count:` : `${n}! That's ${n >= 100 ? 'a big number' : 'a lot'} 🔢`, count: n <= 20 ? n : 0, mood: 'happy' };
   if (COLORS[t]) return { say: `🎨 ${t[0].toUpperCase() + t.slice(1)}!`, color: COLORS[t], mood: 'happy' };
   // something you can draw
