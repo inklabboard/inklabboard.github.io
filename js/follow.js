@@ -97,9 +97,12 @@ export function findEquation(line) {
 export function mathTrouble(line) {
   const s = normalizeMath(line).trim();
   if (!/=/.test(s) || !(/^\s*([a-z]\s*\(\s*x\s*\)|y)\s*=/i.test(s) || /[∫Σ∑√∛^]/.test(s))) return null;
+  // plain arithmetic ("2^3 = 8", "√16 = 4") is not a graph: say nothing (the buddy checks sums)
+  if (!/[xy]/i.test(s.replace(/(exp|max|sqrt)/gi, '')) && !/[∫Σ∑]/.test(s)) return null;
   const eq = getEq(s);
   if (eq.ok) return null;
   const e = eq.error || '';
+  if (/No x or y/.test(e)) return null;
   const um = e.match(/^Unexpected "(.+)"/);
   const msg = /needs/.test(e) ? e
     : /^Unexpected end/.test(e) ? 'it stops too soon: something is missing at the end'
