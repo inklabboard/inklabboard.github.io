@@ -1299,7 +1299,9 @@ export class Board {
       let textLines = false;
       groups.push({ gid, cl: cl.slice() });
       // ---- circuits: battery + bulbs + wires (checked first: the battery symbol is very distinctive) ----
-      if (this.livingOn()) {
+      // (lines of writing are never circuits: "4+1=5" has an "=" that looks like a battery)
+      const texty = this.writingLike(cl);
+      if (this.livingOn() && !texty) {
         const c = recognizeCircuit(cl, this.view.s);
         if (c) {
           this.checkpoint();
@@ -1310,7 +1312,7 @@ export class Board {
         }
       }
       // ---- number lines: a level line with tick marks (hops, dots, numbers) ----
-      if (this.livingOn()) {
+      if (this.livingOn() && !texty) {
         const nl = recognizeNumberLine(cl, this.view.s, (arr) => recognizeLine(arr).str);
         if (nl) {
           this.checkpoint();
@@ -1378,11 +1380,27 @@ export class Board {
           if (line.some((s) => { const r = snapShape(s.pts, { open: true }); return r && ['square', 'rectangle', 'triangle', 'quadrilateral'].includes(r.kind); })) return false;
           return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h && !hog;
         };
-        const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (!sure && this.writingLike(x.line) ? 0.1 : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3)))
+        const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (!sure && this.writingLike(x.line) ? 0.1 : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3 && /^[A-Za-z ]+$/.test(x.w.text))))
           && !(sure && sketchOK && sk.p > 0.85 && words.some(({ w }) => w.conf < 0.55));
-        let words = readAll(cl);
-        let isWords = good(words, true);
-        let rest = null;
+        let words = null, isWords = false, rest = null;
+        // a written sum with "=" and numbers both sides is not a misread word ("4+1=5" is not "this")
+        if (!manual && (this.writingLike(cl) || this.letterLike(cl))) {
+          const sure = [];
+          for (const line of splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]))) {
+            if (line.length < 3) continue;
+            const m = this.readSumLine(line);
+            if (m && /\d.*=.*\d/.test(m)) sure.push({ line, w: { text: m } });
+          }
+          if (sure.length) {
+            words = sure; isWords = true;
+            const used = new Set(sure.flatMap(({ line }) => line));
+            rest = cl.filter((x) => !used.has(x));
+            if (!rest.length) rest = null;
+            // the other lines may be words
+            if (rest) { const w2 = readAll(rest); if (good(w2, true)) { words = words.concat(w2); rest = null; } }
+          }
+        }
+        if (!isWords) { words = readAll(cl); isWords = good(words, true); }
         if (!isWords && cl.length >= 3) {
           // a big drawing over the writing (a circle round a word, an arrow) is read apart from it
           const hs = cl.map((x) => bbox(x.pts).h).sort((a, b) => a - b);
@@ -1408,11 +1426,27 @@ export class Board {
             }
           }
         }
+        // not words: a line of sums ("2+3=5", "3a−1=8") flips to typed text too, so steps get checked
+        if (!isWords && !manual && (this.writingLike(cl) || this.letterLike(cl))) {
+          const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
+          const sums = [];
+          for (const line of lines) {
+            if (line.length < 3) continue;
+            const m = this.readSumLine(line);
+            if (m) sums.push({ line, w: { text: m } });
+          }
+          if (sums.length) {
+            words = sums; isWords = true;
+            const used = new Set(sums.flatMap(({ line }) => line));
+            rest = cl.filter((x) => !used.has(x));
+            if (!rest.length) rest = null;
+          }
+        }
         if (isWords) {
           this.checkpoint();
           for (const { line } of words) line.forEach((x) => consumed.add(x.id));
           this.flipToText(words);
-          this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️ — now typed text`);
+          this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️ — now typed text (Ctrl+Z for your ink)`);
           did = true;
           if (!rest) continue;
           cl = rest;
@@ -1508,6 +1542,29 @@ export class Board {
     if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
     this.changed();
   }
+  // a handwritten line of arithmetic: the reader's first guess that is plain sums
+  // (digits, + − × ÷ =, at most one one-letter unknown, never two letters in a row: that's a word)
+  readSumLine(line) {
+    let r;
+    try { r = recognizeLine(line.map((s) => s.pts)); } catch { return null; }
+    for (const s0 of [r.str, ...(r.alts || [])].slice(0, 4)) {
+      if (!s0) continue;
+      const s = s0.replace(/\*/g, '×').replace(/\s+/g, '');
+      if (!/^[\d+\-−×÷/=().a-z]+$/.test(s)) continue;
+      if (!/\d/.test(s) || !/[+\-−×÷/=]/.test(s) || /[a-z]{2}/.test(s)) continue;
+      if (new Set(s.match(/[a-z]/g) || []).size > 1) continue;
+      if (/^[+×÷/=]|[+\-−×÷/=]$/.test(s) || /[+\-−×÷/=]{2}/.test(s)) continue;
+      if ((s.match(/=/g) || []).length > 1) continue;
+      // a lone letter that looks like a digit, in a line of digits, is that digit (2+3=s → 2+3=5)
+      const look = { s: '5', o: '0', l: '1', i: '1', z: '2', q: '9' }; // not b or g: those are real unknowns
+      if (/^[^a-z]*[soliqz][^a-z]*$/.test(s) && !/\d[soliqz]|[soliqz]\d/.test(s)) {
+        const d = s.replace(/[soliqz]/, (c) => look[c]);
+        if (/^[\d+\-−×÷/=().]+$/.test(d)) return d.replace(/([+\-−×÷=])/g, ' $1 ').replace(/\s+/g, ' ').replace(/^ | $/g, '');
+      }
+      return s.replace(/([+\-−×÷=])/g, ' $1 ').replace(/\s+/g, ' ').replace(/^ | $/g, '');
+    }
+    return null;
+  }
   // a word or two naming a drawable thing ("cat", "a rocket") — it comes alive on the left
   thingOf(text) {
     const t = String(text || '').trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(a|an|the|my|one)\s+/, '');
@@ -1543,6 +1600,18 @@ export class Board {
       }
       delete o.note; delete o.noteOk;
       o.text = prettyChemLine(o.text);
+      // typed letters can run wider than the handwriting: fit the width the ink took up
+      const mc = this._mctx || (this._mctx = document.createElement('canvas').getContext('2d'));
+      mc.font = `${o.size}px "Segoe UI", system-ui, sans-serif`;
+      const tw = mc.measureText(o.text).width;
+      // …and never past the edge of the page (the colour bar sits there)
+      const inkW = (prev ? Math.max(lb.maxX, o.x + (o.w || 0)) - o.x : lb.w) * 1.1;
+      const edge = this.role === 'notes' ? Math.max(120, this.W - 70 - this.toScreen(o.x, o.y)[0]) / this.view.s : Infinity;
+      const room = Math.min(inkW, edge);
+      const s0 = o.size;
+      if (tw > room) { o.size *= Math.max(0.45, room / tw); if (!prev) o.y += (s0 - o.size) * 0.5; }
+      // only a long line that still doesn't fit wraps, like typed notes
+      if (this.role === 'notes' && tw * (o.size / s0) > edge && /\s\S+\s/.test(o.text)) o.wrap = edge;
       const th = this.thingOf(o.text);
       if (th) o.thing = th; else delete o.thing;
       this.lastText = o;
