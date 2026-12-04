@@ -37,8 +37,10 @@ export function readWords(strokes, viewScale = 1) {
   const S = strokes.filter((s) => !s.hl && s.pts && s.pts.length).map((s) => ({ s, b: bbox(s.pts) }));
   if (!S.length || S.length > 40) return null;
   // letter height: the taller strokes (dots and crossbars are small)
-  const hs = S.map((x) => x.b.h).sort((a, b) => b - a);
-  const H = Math.max(hs[Math.floor(hs.length * 0.3)] || hs[0], 8 / viewScale);
+  // (crossbars, dots and fragments don't count, so "Hi" isn't measured by its little i)
+  const hs0 = S.map((x) => x.b.h).sort((a, b) => b - a);
+  const hs = hs0.filter((h) => h > hs0[0] * 0.2);
+  const H = Math.max(hs[Math.floor(hs.length * 0.3)] || hs0[0], 8 / viewScale);
   const B = bbox(S.flatMap((x) => [[x.b.minX, x.b.minY], [x.b.maxX, x.b.maxY]]));
   if (B.h > H * 2.6) return null; // more than one line, or a drawing
   if (B.h * viewScale < 14) return null;
@@ -70,7 +72,7 @@ export function readWords(strokes, viewScale = 1) {
 
 function readWord(net, S, H) {
   const n = S.length;
-  // possible letters for every run of 1–4 neighbouring strokes
+  // possible letters for every run of 1–6 neighbouring strokes
   const cache = new Map();
   const groupChars = (i, k) => {
     const key = i + ':' + k;
@@ -97,14 +99,18 @@ function readWord(net, S, H) {
     const next = [];
     for (const h of beam) {
       if (h.i >= n) { done.push(h); continue; }
-      for (let k = 1; k <= 4 && h.i + k <= n; k++) {
+      // up to six strokes to a letter: an H with its crossbar drawn in pieces still reads
+      for (let k = 1; k <= 6 && h.i + k <= n; k++) {
         const cs = groupChars(h.i, k);
         if (!cs) continue;
         for (const c of cs.slice(0, 4)) next.push({ i: h.i + k, str: h.str + c.c, lp: h.lp + c.lp - (k > 1 ? 0.15 * (k - 1) : 0) });
       }
     }
+    // keep the best few for every point reached: a letter of many strokes (H in five pieces)
+    // must not lose to guesses that have simply read fewer strokes so far
     next.sort((a, b) => b.lp - a.lp);
-    beam = next.slice(0, 40);
+    const per = new Map();
+    beam = next.filter((h) => { const c = per.get(h.i) || 0; per.set(h.i, c + 1); return c < 14; }).slice(0, 90);
   }
   for (const h of beam) if (h.i >= n) done.push(h);
   if (!done.length) return null;

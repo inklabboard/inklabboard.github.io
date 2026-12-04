@@ -48,6 +48,25 @@ const ICON = {
   clear: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
 };
 
+// Some inputs (a scaled-down window, coarse mice) report the pen in steps a few pixels apart,
+// moving along x, then y: the ink comes out as staircases, which reads as corners and barbs.
+// Stair-stepped strokes are smoothed; clean ink is left exactly as drawn.
+export function destair(pts) {
+  const P = pts.filter((p, i) => i === 0 || p[0] !== pts[i - 1][0] || p[1] !== pts[i - 1][1]);
+  if (P.length < 5) return P.length >= 2 ? P : pts;
+  let axis = 0;
+  for (let i = 1; i < P.length; i++) if (P[i][0] === P[i - 1][0] || P[i][1] === P[i - 1][1]) axis++;
+  if (axis < (P.length - 1) * 0.6) return P;
+  let Q = P;
+  for (let pass = 0; pass < 2; pass++) {
+    Q = Q.map((p, i) => {
+      if (i === 0 || i === Q.length - 1) return p;
+      const a = Q[Math.max(0, i - 2)], b = Q[i - 1], c = Q[i + 1], d = Q[Math.min(Q.length - 1, i + 2)];
+      return [(a[0] + 2 * b[0] + 3 * p[0] + 2 * c[0] + d[0]) / 9, (a[1] + 2 * b[1] + 3 * p[1] + 2 * c[1] + d[1]) / 9];
+    });
+  }
+  return Q;
+}
 export class Board {
   constructor(root, app, name, opts = {}) {
     this.app = app;
@@ -817,6 +836,8 @@ export class Board {
         this.live = null;
         if (!cancel && s && s.pts.length) {
           if (s.pts.length === 1) s.pts.push([s.pts[0][0] + 0.01, s.pts[0][1]]);
+          if (!s.hl) s.pts = destair(s.pts);
+          this.lastInk = performance.now();
           this.checkpoint();
           const smart = s.smart;
           delete s.smart;
@@ -1137,6 +1158,20 @@ export class Board {
       for (const p of a.pts) for (const q of b.pts) { const dx = p[0] - q[0], dy = p[1] - q[1]; if (dx * dx + dy * dy < r2) return true; }
       return false;
     };
+    // a reading made moments ago on the same line, right beside the new ink, is the same word
+    // still being written: read it again together
+    const now = performance.now();
+    for (const o of this.objects) {
+      if (o.type !== 'stroke' || !o.grp || ids.has(o.id) || pull.has(o.grp) || !o.grpT || now - o.grpT > 30000) continue;
+      if (o.living && !['shape', 'free', 'arrow', 'head'].includes(o.living)) continue;
+      const g = this.groupBox(o.grp);
+      for (const nb of boxes) {
+        const ov = Math.min(g.maxY, nb.maxY) - Math.max(g.minY, nb.minY);
+        const hh = Math.max(g.h, nb.h);
+        const gap = Math.max(nb.minX - g.maxX, g.minX - nb.maxX);
+        if (ov > 0.45 * Math.min(g.h, nb.h) && gap < hh * 0.9 && Math.max(g.h, nb.h) < Math.min(g.h, nb.h) * 2.2) { pull.add(o.grp); break; }
+      }
+    }
     for (const o of this.objects) {
       if (o.type !== 'stroke' || !o.grp || ids.has(o.id) || pull.has(o.grp)) continue;
       const b = bbox(o.pts);
@@ -1162,7 +1197,7 @@ export class Board {
     const mem = this.objects.filter((o) => o.type === 'stroke' && o.grp === gid);
     for (const m of mem) {
       if (m.raw) m.pts = m.raw;
-      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'hw', 'grp', 'grpN']) delete m[k];
+      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'hw', 'grp', 'grpN', 'grpT']) delete m[k];
     }
     const P = this.app.playground;
     if (P && P !== this && P.objects.some((o) => o.srcGrp === gid)) {
@@ -1254,19 +1289,66 @@ export class Board {
       }
       // ---- handwriting and sketches (offline neural nets) ----
       if (this.livingOn()) {
-        const sk = recognizeSketch(cl);
-        const sketchOK = sk && !sk.skip && sk.known;
-        // words: one line of letters that reads as real words
-        let words = null;
-        for (const lineIdx of splitLines(cl.map((s) => s.pts))) {
-          const line = lineIdx.map((i) => cl[i]);
-          const w = readWords(line, this.view.s);
-          if (!w) { words = null; break; }
-          (words = words || []).push({ line, w });
+        let sk = recognizeSketch(cl);
+        let sketchOK = sk && !sk.skip && sk.known;
+        // a letter or two of a word still being written waits until the writer really stops,
+        // so a slow "L…o…o…k" isn't read (or turned into shapes) one letter at a time
+        if (!manual && (this.letterLike(cl) || this.writingLike(cl)) && !(sketchOK && sk.p > 0.9 && cl.length > 3)) {
+          const idle = performance.now() - (this.lastInk || 0);
+          const wait = Math.max(1800, S.delay * 1.6);
+          if (idle < wait) {
+            clearTimeout(this.waitTimer);
+            this.waitTimer = setTimeout(() => this.processSmart(), wait - idle + 60);
+            continue;
+          }
         }
-        const wordShape = ({ line, w }) => { const lb = unionBox(line.map((s) => bbox(s.pts))); return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h; };
-        const isWords = words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > 0.3) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3)))
-          && !(sketchOK && sk.p > 0.85 && words.some(({ w }) => w.conf < 0.55));
+        // words: one line of letters that reads as real words
+        const readAll = (set) => {
+          let words = null;
+          for (const lineIdx of splitLines(set.map((s) => s.pts))) {
+            const line = lineIdx.map((i) => set[i]);
+            const w = readWords(line, this.view.s);
+            if (!w) return null;
+            (words = words || []).push({ line, w });
+          }
+          return words;
+        };
+        const wordShape = ({ line, w }) => {
+          const lb = unionBox(line.map((s) => bbox(s.pts)));
+          // in a written word no one pen stroke fills most of the word (a cube's front face does)
+          const hog = line.length >= 2 && line.some((s) => { const b = bbox(s.pts); return b.w > 0.6 * lb.w && b.h > 0.7 * lb.h; });
+          return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h && !hog;
+        };
+        const good = (words, sure) => words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > (!sure && this.writingLike(x.line) ? 0.1 : 0.18)) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3)))
+          && !(sure && sketchOK && sk.p > 0.85 && words.some(({ w }) => w.conf < 0.55));
+        let words = readAll(cl);
+        let isWords = good(words, true);
+        let rest = null;
+        if (!isWords && cl.length >= 3) {
+          // a big drawing over the writing (a circle round a word, an arrow) is read apart from it
+          const hs = cl.map((x) => bbox(x.pts).h).sort((a, b) => a - b);
+          const mh = hs[Math.min(hs.length - 1, Math.floor(hs.length * 0.75))]; // tall letters, not dots and crossbars
+          const big = cl.filter((x) => { const b = bbox(x.pts); return b.h > mh * 1.6 || b.w > mh * 2.4; });
+          const small = cl.filter((x) => !big.includes(x));
+          if (big.length && small.length >= 2) {
+            const w2 = readAll(small);
+            if (good(w2, false)) { words = w2; isWords = true; rest = big; }
+          }
+        }
+        if (!isWords && words === null) {
+          // several lines of writing: read the lines that read, leave the rest to be finished
+          const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
+          if (lines.length >= 2) {
+            const okLines = [];
+            for (const line of lines) { const w = readWords(line, this.view.s); if (w && good([{ line, w }], false)) okLines.push({ line, w }); }
+            if (okLines.length) {
+              words = okLines; isWords = true;
+              const used = new Set(okLines.flatMap(({ line }) => line));
+              rest = cl.filter((x) => !used.has(x));
+              if (!rest.length) rest = null;
+            }
+          }
+        }
         if (isWords) {
           this.checkpoint();
           for (const { line, w } of words) {
@@ -1281,8 +1363,15 @@ export class Board {
           }
           this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️`);
           did = true;
-          continue;
+          if (!rest) continue;
+          cl = rest;
+          sk = recognizeSketch(cl);
+          sketchOK = sk && !sk.skip && sk.known;
         }
+        // lines of letter-sized ink are writing: they never turn into solids, arrows or shapes
+        if (!manual && this.writingLike(cl) && splitLines(cl.map((s) => s.pts)).length >= 2) continue;
+        if (!manual && rest && (this.letterLike(cl) || this.writingLike(cl))) continue;
+
         const d0 = recognizeDoodle(cl, this.view.s);
         // the trained net wins when it is sure; the hand-made rules cover stick figures and hearts
         // a clean circle, box or line stays a physics shape unless the net is nearly certain
@@ -1356,11 +1445,32 @@ export class Board {
     if (this.role === 'notes') for (const { gid, cl } of groups) {
       const mem = cl.filter((x) => consumed.has(x.id) && !mathIds.has(x.id) && this.objects.includes(x));
       // small strokes next to a reading (a face in a head, a door label) belong to it too
-      for (const x of mem) { x.grp = gid; x.grpN = mem.length; }
+      const t = performance.now();
+      for (const x of mem) { x.grp = gid; x.grpN = mem.length; x.grpT = t; }
     }
     this.pending = this.pending.filter((p) => !consumed.has(p.id));
     if (manual && !did) this.toast('Nothing recognized — try writing an equation like <i>y = x² − 3</i> or sketching a cube');
     this.changed();
+  }
+  // a cluster shaped like a letter or two of handwriting (not a big drawing)
+  letterLike(cl) {
+    if (!cl.length || cl.length > 8) return false;
+    const B = unionBox(cl.map((x) => bbox(x.pts)));
+    const h = B.h * this.view.s;
+    if (h < 14 || h > 420) return false;
+    if (B.w > B.h * 2.6) return false;
+    return cl.every((x) => { const b = bbox(x.pts); return b.h <= B.h * 1.05 && b.w <= B.h * 1.6; });
+  }
+  // one or more lines of handwriting: every stroke is about letter-sized for its line
+  writingLike(cl) {
+    if (cl.length < 2 || cl.length > 60) return false;
+    const lines = splitLines(cl.map((s) => s.pts)).map((idx) => idx.map((i) => cl[i]));
+    return lines.every((line) => {
+      const B = unionBox(line.map((x) => bbox(x.pts)));
+      const h = B.h * this.view.s;
+      if (h < 14 || h > 300) return false;
+      return line.every((x) => { const b = bbox(x.pts); return b.h <= B.h * 1.05 && b.w <= B.h * 1.6; });
+    });
   }
   livingOn() { return this.role === 'notes' && this.app.layout === 'notes' && this.app.settings.living !== false && !!this.app.living; }
   // a straight line drawn just under writing is an underline, not a ramp

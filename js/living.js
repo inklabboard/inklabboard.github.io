@@ -814,10 +814,13 @@ export class Living {
       return P.toScreen(e.home.x + dx + rx * c - ry * sn, e.home.y + dy + rx * sn + ry * c);
     };
     let any = false;
+    // a read word is one label: all of it inside the shape, or none of it
+    const ok = (o) => { const ob = bbox(o.pts); return inside(ob.cx, ob.cy) && Math.max(ob.w, ob.h) <= Math.max(b.w, b.h) * 0.9; };
+    const grpOut = new Set();
+    for (const o of N.objects) if (o.type === 'stroke' && o.grp && !o.living && !ok(o)) grpOut.add(o.grp);
     for (const o of N.objects) {
       if (o.type === 'stroke' && !o.living && !o.hl) {
-        const ob = bbox(o.pts);
-        if (!inside(ob.cx, ob.cy) || Math.max(ob.w, ob.h) > Math.max(b.w, b.h) * 0.9) continue;
+        if (!ok(o) || (o.grp && grpOut.has(o.grp))) continue;
         if (!any) { ctx.save(); any = true; }
         ctx.strokeStyle = o.color || '#ffffff';
         ctx.lineWidth = Math.max(1.2, (o.width || 2) * map.k * P.view.s);
