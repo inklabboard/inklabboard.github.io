@@ -13,6 +13,7 @@
 import { bbox, dist, rdp, pointSegDist, easeOut } from './util.js';
 import { drawDoodle, DOODLE_BODY } from './doodles.js';
 import { buildCircuit, drawCircuit, circuitHit } from './circuit.js';
+import { buildNumberLine, drawNumberLine, numberLineHit, frogAt } from './numberline.js';
 
 const GRAVITY = { earth: 1, moon: 0.165, space: 0 };
 const GRAVITY_LABEL = { earth: '🌍 Earth', moon: '🌙 Moon', space: '🚀 Space' };
@@ -100,7 +101,7 @@ export class Living {
 
   // ---------- which notes strokes are alive ----------
   eligible() {
-    return this.N.objects.filter((o) => o.type === 'stroke' && o.living && o.living !== 'head' && o.living !== 'doodle' && o.living !== 'circuit');
+    return this.N.objects.filter((o) => o.type === 'stroke' && o.living && o.living !== 'head' && o.living !== 'doodle' && o.living !== 'circuit' && o.living !== 'numline');
   }
   // circuits are whole drawings too: one per group
   circuitGroups() {
@@ -114,6 +115,25 @@ export class Living {
   }
   circuitKey(list) {
     return 'circuit#' + list.map((x) => this.keyOf(x) + ':' + x.circ.role + (x.circ.cell ?? '')).sort().join('/');
+  }
+  numlineGroups() {
+    const g = new Map();
+    for (const o of this.N.objects) if (o.type === 'stroke' && o.living === 'numline' && o.nl) {
+      const k = 'n:' + (o.grp || o.id);
+      if (!g.has(k)) g.set(k, []);
+      g.get(k).push(o);
+    }
+    return g;
+  }
+  numlineKey(list) {
+    return 'numline#' + list.map((x) => this.keyOf(x) + ':' + JSON.stringify(x.nl)).sort().join('/');
+  }
+  buildNumlineEntry(id, list, map) {
+    const items = list.map((x) => ({ pts: x.pts.map(map), nl: x.nl }));
+    const model = buildNumberLine(items);
+    if (!model) return null;
+    const prev = this.numlineState && this.numlineState.get(id);
+    return { kind: 'numline', key: this.numlineKey(list), color: '#ffffff', cons: [], body: null, static: true, model, gid: id, st: prev || { t0: performance.now() / 1000 } };
   }
   buildCircuitEntry(id, list, map) {
     const reach = (14 / this.N.view.s) * map.k;
@@ -154,7 +174,13 @@ export class Living {
     const dg = this.doodleGroups();
     let changed = false;
     const cg = this.circuitGroups();
+    const ng = this.numlineGroups();
     for (const [id, e] of this.entries) {
+      if (e.kind === 'numline') {
+        const list = ng.get(id);
+        if (!list || this.numlineKey(list) !== e.key) { this.removeEntry(id); changed = true; }
+        continue;
+      }
       if (e.kind === 'circuit') {
         const list = cg.get(id);
         if (!list || this.circuitKey(list) !== e.key) { this.removeEntry(id); changed = true; }
@@ -182,6 +208,14 @@ export class Living {
       changed = true;
       if (e.body) this.hold(e, now);
     }
+    for (const [id, list] of ng) {
+      if (this.entries.has(id)) continue;
+      const e = this.buildNumlineEntry(id, list, map);
+      if (!e) continue;
+      e.born = now;
+      this.entries.set(id, e);
+      changed = true;
+    }
     for (const [id, list] of cg) {
       if (this.entries.has(id)) continue;
       const e = this.buildCircuitEntry(id, list, map);
@@ -208,6 +242,7 @@ export class Living {
   removeEntry(id) {
     const e = this.entries.get(id);
     if (!e) return;
+    if (e.kind === 'numline') { this.numlineState = this.numlineState || new Map(); this.numlineState.set(id, e.st); }
     const { Composite } = this.M;
     for (const c of e.cons) {
       Composite.remove(this.engine.world, c);
@@ -491,7 +526,7 @@ export class Living {
     if (this.grabbed || this.ghostFade.size || this.lastGhosts.size) return true;
     if (this.paused) return false;
     if (this.links.length) return true; // flowing diagram arrows
-    for (const e of this.entries.values()) if (e.kind === 'doodle') return true; // suns shine, trees sway
+    for (const e of this.entries.values()) if (e.kind === 'doodle' || e.kind === 'numline') return true; // suns shine, frogs hop
     for (const e of this.entries.values()) if (e.kind === 'circuit' && (e.model.status !== 'open' || performance.now() - e.born < 600)) return true; // current flows
     for (const e of this.bodies()) if (e.held || (!e.body.isStatic && !e.body.isSleeping)) return true;
     return false;
@@ -502,6 +537,16 @@ export class Living {
     if (!this.enabled() || this.paused) return false;
     // tapping a circuit wire opens a switch there; tapping the switch closes it
     const tol = 14 / this.P.view.s;
+    // tapping a number line sends the frog hopping there
+    for (const e of this.entries.values()) if (e.kind === 'numline') {
+      const k = numberLineHit(e.model, [wx, wy], tol);
+      if (k == null) continue;
+      const t = performance.now() / 1000;
+      const from = frogAt(e.model, e.st, t);
+      if (from !== k) e.st.tap = { from, to: k, t0: t, above: 1 };
+      this.P.dirty();
+      return true;
+    }
     for (const e of this.entries.values()) if (e.kind === 'circuit') {
       const h = circuitHit(e.model, [wx, wy], tol);
       if (!h) continue;
@@ -580,6 +625,7 @@ export class Living {
       ctx.stroke(); ctx.setLineDash([]);
     }
     // arrows (under the shapes so the heads meet the edges cleanly)
+    for (const e of this.entries.values()) if (e.kind === 'numline') drawNumberLine(ctx, e.model, (x, y) => P.toScreen(x, y), s, now, e.born, e.st);
     for (const e of this.entries.values()) if (e.kind === 'circuit') drawCircuit(ctx, e.model, (x, y) => P.toScreen(x, y), s, now, e.born);
     for (const e of this.entries.values()) if (e.kind === 'arrow') this.drawArrow(ctx, e, now);
     // doodles: sky things first, then the rest

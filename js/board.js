@@ -7,6 +7,7 @@ import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
 import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { recognizeCircuit } from './circuit.js';
+import { recognizeNumberLine } from './numberline.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
@@ -967,7 +968,7 @@ export class Board {
       for (const pc of pieces) {
         const n = { ...o, id: uid(), pts: pc };
         // a cut-up drawing is read again (it keeps its group so the group notices)
-        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ']) delete n[k];
+        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad']) delete n[k];
         out.push(n);
       }
     }
@@ -1087,7 +1088,10 @@ export class Board {
     for (const o of this.objects) {
       if (o.type !== 'stroke' || !o.grp || ids.has(o.id) || pull.has(o.grp)) continue;
       const b = bbox(o.pts);
-      for (let i = 0; i < pend.length; i++) if (boxGap(boxes[i], b) < reach && touch(pend[i], o)) { pull.add(o.grp); break; }
+      for (let i = 0; i < pend.length; i++) {
+        // a number line also takes in numbers and hops written near it
+        if (o.grpPad ? boxGap(boxes[i], this.groupBox(o.grp)) < o.grpPad : boxGap(boxes[i], b) < reach && touch(pend[i], o)) { pull.add(o.grp); break; }
+      }
     }
     if (!pull.size) return pend;
     this.checkpoint();
@@ -1099,11 +1103,14 @@ export class Board {
     }
     return out;
   }
+  groupBox(gid) {
+    return bbox(this.objects.filter((o) => o.type === 'stroke' && o.grp === gid).flatMap((o) => o.pts));
+  }
   uninterpret(gid) {
     const mem = this.objects.filter((o) => o.type === 'stroke' && o.grp === gid);
     for (const m of mem) {
       if (m.raw) m.pts = m.raw;
-      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'grp', 'grpN']) delete m[k];
+      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'grp', 'grpN']) delete m[k];
     }
     const P = this.app.playground;
     if (P && P !== this && P.objects.some((o) => o.srcGrp === gid)) {
@@ -1171,6 +1178,19 @@ export class Board {
           this.checkpoint();
           cl.forEach((x, i) => { x.living = 'circuit'; x.circ = c.roles[i]; delete x.doodle; consumed.add(x.id); });
           this.toast('Built a circuit ⚡ tap a wire on the left to add a switch');
+          did = true;
+          continue;
+        }
+      }
+      // ---- number lines: a level line with tick marks (hops, dots, numbers) ----
+      if (this.livingOn()) {
+        const nl = recognizeNumberLine(cl, this.view.s, (arr) => recognizeLine(arr).str);
+        if (nl) {
+          this.checkpoint();
+          // numbers written later under the ticks still join this drawing
+          const pad = Math.max(30 / this.view.s, 2.5 * (bbox(cl.find((x, i) => nl.roles[i].role === 'axis').pts).w / Math.max(2, nl.n)));
+          cl.forEach((x, i) => { x.living = 'numline'; x.nl = nl.roles[i]; x.grpPad = pad; delete x.doodle; delete x.circ; consumed.add(x.id); });
+          this.toast('Made a number line 🐸 draw hops between ticks, or tap the line on the left');
           did = true;
           continue;
         }
