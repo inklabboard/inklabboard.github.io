@@ -6,7 +6,7 @@
 import { getEq, addCurve, syncParams, newGraph } from './graph.js';
 import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid, anim } from './util.js';
-import { findFractions, newFractionPanel } from './fraction.js';
+import { findFractions, newFractionPanel, focusOf } from './fraction.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
 import { findChem, newChem } from './chem.js';
@@ -195,7 +195,7 @@ export class Follower {
     P.checkpoint();
     notes.markPaired();
     this.unlink(o);
-    if (removed || !o.text) { P.changed(); this.arrange(); return; }
+    if (removed || !o.text) { this.fracSolid(); P.changed(); this.arrange(); return; }
     const link = { curves: [], solids: [], color: null };
     this._ny = o.y || 0;
     this._step = o.noteOk; // set when the line was checked as a step under an equation
@@ -215,6 +215,7 @@ export class Follower {
       link.color = link.color || LINK_COLORS[(notes.objects.filter((x) => x.link).length) % LINK_COLORS.length];
       o.link = link;
     } else delete o.link;
+    this.fracSolid();
     P.changed();
     if (made) this.arrange(made);
   }
@@ -375,6 +376,22 @@ export class Follower {
     }
     return g;
   }
+  // a cake beside the fraction bars, really cut at the amount being talked about (1/4 of its height)
+  fracSolid() {
+    const P = this.P;
+    const F = [...P.objects].reverse().find((x) => x.type === 'fraction');
+    let S = P.objects.find((x) => x.type === 'solid' && x.fracCut);
+    const f = F && focusOf(F);
+    if (!f || !(f.v > 0 && f.v < 1)) { if (S) P.page.objects = P.objects.filter((x) => x !== S); return; }
+    if (!S) {
+      S = P.newSolid('cylinder', 0, 0, 300, null, '#ffd9a0');
+      S.fracCut = true;
+      P.objects.push(S);
+    }
+    S.section = { ...S.section, on: true, az: 0, el: Math.PI / 2, d: f.v };
+    S.split = true;
+    S.fracLabel = `Cake cut: ${f.n}/${f.d} + ${f.d - f.n}/${f.d}`;
+  }
   latestSolid() {
     return [...this.P.objects].reverse().find((o) => o.type === 'solid') || null;
   }
@@ -425,15 +442,20 @@ export class Follower {
       .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
     while (panels.length > 3) panels.splice(panels.findIndex((o) => o.type === 'quantum' || o.type === 'chem'), 1);
     P.view = { s: 1, tx: 0, ty: 0 };
-    const top = 52, bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
+    // below the header, which wraps to more lines on a narrow board
+    const head = P.el && P.el.querySelector('.board-head'), cv = P.canvas || (P.el && P.el.querySelector('canvas'));
+    const hb = head && cv ? head.getBoundingClientRect().bottom - cv.getBoundingClientRect().top : 0;
+    const top = Math.max(52, Math.min(P.H * 0.3, hb + 8)), bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
     // picture cards keep a column on the right
     const T = this.app.topics, R = T && T.enabled() && T.cards.size ? (T.reserve || 0) : 0;
     const A = { x: pad, y: top, w: P.W - pad * 2 - R, h: P.H - top - bottom };
     if (A.w < 50 || A.h < 50) return;
     let gA = null, sA = null;
     if (panels.length && solids.length) {
-      if (A.w > A.h * 1.25) { const w = A.w * 0.52; gA = { ...A, w }; sA = { ...A, x: A.x + w + pad, w: A.w - w - pad }; }
-      else { const h = A.h * 0.5; gA = { ...A, h }; sA = { ...A, y: A.y + h + pad, h: A.h - h - pad }; }
+      // the fraction panel holds many pictures: it gets the bigger share
+      const share = panels.some((o) => o.type === 'fraction') ? 0.64 : null;
+      if (A.w > A.h * 1.25) { const w = A.w * (share || 0.52); gA = { ...A, w }; sA = { ...A, x: A.x + w + pad, w: A.w - w - pad }; }
+      else { const h = A.h * (share || 0.5); gA = { ...A, h }; sA = { ...A, y: A.y + h + pad, h: A.h - h - pad }; }
     } else if (panels.length) gA = A;
     else if (solids.length) sA = A;
     if (gA) {
@@ -450,7 +472,7 @@ export class Follower {
         if (o.type === 'graph') { w = Math.min(c.w, 680, c.h * 1.35); h = Math.min(c.h, w * 0.8); }
         else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
         else if (o.type === 'chem') { w = Math.min(c.w, 680); h = Math.min(c.h, Math.max(320, w * 0.68)); }
-        else if (o.type === 'fraction') { w = Math.min(c.w, 620); h = Math.min(c.h, Math.max(200, 70 + o.rows.length * 46)); }
+        else if (o.type === 'fraction') { w = Math.min(c.w, 660); h = c.h; }
         else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
         Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
       });

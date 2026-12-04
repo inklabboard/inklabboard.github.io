@@ -555,7 +555,15 @@ export class Board {
     if (o.section && o.section.on) { if (!o._secOnAt) { o._secOnAt = performance.now(); anim.kick(900); } }
     else o._secOnAt = 0;
     // section handle + true shape
-    if (res.sec && res.sec.poly && !(o.unfold && o.unfold.t > 0.001)) {
+    // the fraction cake: say what the cut makes instead of the section's shape and area
+    if (o.fracCut && o.fracLabel) {
+      ctx.save();
+      ctx.font = `600 ${Math.max(12, 14 * this.view.s)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.fillText(o.fracLabel, cx, cy + o.size * this.view.s * 0.55);
+      ctx.restore();
+      o._handle = null;
+    } else if (res.sec && res.sec.poly && !(o.unfold && o.unfold.t > 0.001)) {
       if (!o.split && !(o.secPts && o.secPts.length === 3)) {
         const c = res.sec.poly.poly.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]], [0, 0, 0]).map((v) => v / res.sec.poly.poly.length);
         const p = res.proj(c);
