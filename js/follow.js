@@ -115,7 +115,7 @@ export class Follower {
       const r = this.followLine(line, link);
       if (r) made = r;
     }
-    if (link.curves.length || link.solids.length) {
+    if (link.curves.length || link.solids.length || (link.points && link.points.length)) {
       link.color = link.color || LINK_COLORS[(notes.objects.filter((x) => x.link).length) % LINK_COLORS.length];
       o.link = link;
     } else delete o.link;
@@ -153,6 +153,25 @@ export class Follower {
         link.color = link.color || c.color;
         made = g;
       }
+    }
+    // 1b. plotted points: "A(2, 3)", "point (-1, 4)", "B (0,-2)"
+    const ptRe = /(?:^|[^a-zA-Z])([A-Z]?)\s*\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)/g;
+    for (const m of line.matchAll(ptRe)) {
+      const g = this.graph();
+      g.points = g.points || [];
+      const id = uid();
+      const color = LINK_COLORS[g.points.length % LINK_COLORS.length];
+      g.points.push({ id, x: +m[2], y: +m[3], label: m[1] || '', color, _born: performance.now() });
+      if (!g._born) g._born = performance.now();
+      link.points = link.points || [];
+      link.points.push({ g: g.id, p: id });
+      link.color = link.color || color;
+      made = g;
+    }
+    // 1c. asking for roots / vertex / intersections shows the graph's key points
+    if (/\b(solve|solution|roots?|zeros?|intersect\w*|vertex|maximum|minimum|max|min|turning\s+point|intercepts?)\b|交点|零点|顶点|最大值|最小值|解方程/i.test(line)) {
+      const g = [...P.objects].reverse().find((o) => o.type === 'graph');
+      if (g) { g.keyPoints = true; made = made || g; }
     }
     // 2. solids
     const kind = findSolid(line);
@@ -217,8 +236,12 @@ export class Follower {
       const G = P.find(g);
       if (G) { G.curves = G.curves.filter((x) => x.id !== c); syncParams(G); }
     }
+    for (const { g, p } of L.points || []) {
+      const G = P.find(g);
+      if (G && G.points) G.points = G.points.filter((x) => x.id !== p);
+    }
     const ids = new Set(L.solids || []);
-    P.page.objects = P.objects.filter((x) => !ids.has(x.id) && !(x.type === 'graph' && !x.curves.length && L.curves.some((k) => k.g === x.id)));
+    P.page.objects = P.objects.filter((x) => !ids.has(x.id) && !(x.type === 'graph' && !x.curves.length && !(x.points && x.points.length) && [...L.curves, ...(L.points || [])].some((k) => k.g === x.id)));
     if (P.active && !P.find(P.active)) P.setActive(null);
   }
 

@@ -206,6 +206,24 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
     ctx.fillText(l.eq.label, Math.min(l.X, sx + sw - 6), l.Y - 6);
   }
 
+  // plotted points: A(2, 3)
+  if (g.points && g.points.length) {
+    ctx.font = `italic ${Math.max(12, 14 * zoom)}px "Times New Roman", serif`;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+    for (const p of g.points) {
+      const X = toX(p.x), Y = toY(p.y);
+      if (X < sx - 6 || X > sx + sw + 6 || Y < sy - 6 || Y > sy + sh + 6) continue;
+      const pop = p._born ? easeOut((now - p._born) / 400) : 1;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(X, Y, 5 * pop, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.globalAlpha = born * pop;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(`${p.label ? p.label : ''}(${fmt2(p.x)}, ${fmt2(p.y)})`, X + 7, Y - 5);
+      ctx.globalAlpha = born;
+    }
+  }
+
   // key points
   if (g.keyPoints) {
     const pts = keyPoints(g, samples, env);
