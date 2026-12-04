@@ -8,6 +8,8 @@ import { snapShape, recognizeSolid } from './shapes.js';
 import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { recognizeCircuit } from './circuit.js';
 import { recognizeNumberLine } from './numberline.js';
+import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
+import { readWords } from './handwriting.js';
 import { newGraph, addCurve, drawGraph, getEq, syncParams, ppuOf, CURVE_COLORS } from './graph.js';
 import { SOLID_KINDS, defaultDims, DIM_LABELS, buildSolid, buildNet, drawSolid, drawTrueShape, sectionState, measure, counts, findSectionPreset, drawInscribedSphere } from './solid.js';
 import { anim, easeOut } from './util.js';
@@ -337,6 +339,8 @@ export class Board {
     // picture cards for people, places, events… named in the notes
     const T = this.role === 'playground' && this.app.topics;
     if (T) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); T.draw(ctx); ctx.restore(); }
+    const Bd = this.role === 'playground' && this.app.buddy;
+    if (Bd) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); Bd.draw(ctx); ctx.restore(); }
     // live stroke
     if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
     // lasso
@@ -383,7 +387,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || (L && L.active()) || (T && T.active())) this.dirty();
+    if (this.anim.size || anim.active() || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -783,7 +787,8 @@ export class Board {
           if (smart) {
             this.pending.push({ id: s.id, t: performance.now() });
             this.scheduleSmart();
-          } else if (this.app.settings.shapesPen && this.tool === 'pen') this.trySnap([s]);
+          } else if (s.hl) this.snapHighlight(s);
+          else if (this.app.settings.shapesPen && this.tool === 'pen') this.trySnap([s]);
           this.changed();
         }
         break;
@@ -975,7 +980,7 @@ export class Board {
       for (const pc of pieces) {
         const n = { ...o, id: uid(), pts: pc };
         // a cut-up drawing is read again (it keeps its group so the group notices)
-        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad']) delete n[k];
+        for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'hw']) delete n[k];
         out.push(n);
       }
     }
@@ -1117,7 +1122,7 @@ export class Board {
     const mem = this.objects.filter((o) => o.type === 'stroke' && o.grp === gid);
     for (const m of mem) {
       if (m.raw) m.pts = m.raw;
-      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'grp', 'grpN']) delete m[k];
+      for (const k of ['raw', 'shape', 'living', 'arrowHead', 'arrowTip', 'arrowOf', 'doodle', 'circ', 'nl', 'grpPad', 'hw', 'grp', 'grpN']) delete m[k];
     }
     const P = this.app.playground;
     if (P && P !== this && P.objects.some((o) => o.srcGrp === gid)) {
@@ -1206,6 +1211,52 @@ export class Board {
       if (S.math) {
         const mathRes = this.tryMath(cl, manual);
         if (mathRes) { mathRes.forEach((id) => { consumed.add(id); mathIds.add(id); }); did = true; continue; }
+      }
+      // ---- handwriting and sketches (offline neural nets) ----
+      if (this.livingOn()) {
+        const sk = recognizeSketch(cl);
+        const sketchOK = sk && !sk.skip && sk.known;
+        // words: one line of letters that reads as real words
+        let words = null;
+        for (const lineIdx of splitLines(cl.map((s) => s.pts))) {
+          const line = lineIdx.map((i) => cl[i]);
+          const w = readWords(line, this.view.s);
+          if (!w) { words = null; break; }
+          (words = words || []).push({ line, w });
+        }
+        const wordShape = ({ line, w }) => { const lb = unionBox(line.map((s) => bbox(s.pts))); return w.text.replace(/\s/g, '').length >= 2 && lb.w >= 0.5 * lb.h; };
+        const isWords = words && words.every((x) => wordShape(x) && ((x.w.lex && x.w.conf > 0.3) || (!x.w.lex && x.w.conf > 0.72 && x.w.text.length >= 3)))
+          && !(sketchOK && sk.p > 0.85 && words.some(({ w }) => w.conf < 0.55));
+        if (isWords) {
+          this.checkpoint();
+          for (const { line, w } of words) {
+            const thing = sketchInfo(w.text.toLowerCase()) ? w.text.toLowerCase() : sketchInfo(w.text.toLowerCase().replace(/s$/, '')) ? w.text.toLowerCase().replace(/s$/, '') : null;
+            line.forEach((x, i) => {
+              delete x.doodle; delete x.hw;
+              if (i === 0) x.hw = { text: w.text };
+              // a written thing ("cat", "rocket") also comes alive on the left
+              if (thing) { x.living = 'doodle'; if (i === 0) x.doodle = { kind: NATIVE[thing] || 'qd:' + thing }; }
+              consumed.add(x.id);
+            });
+          }
+          this.toast(`Read “${words.map(({ w }) => w.text).join(' ')}” ✍️`);
+          did = true;
+          continue;
+        }
+        const d0 = recognizeDoodle(cl, this.view.s);
+        // the trained net wins when it is sure; the hand-made rules cover stick figures and hearts
+        // a clean circle, box or line stays a physics shape unless the net is nearly certain
+        let simple = null;
+        if (cl.length === 1) { try { const r = snapShape(cl[0].pts); simple = r && r.kind; } catch { simple = null; } }
+        const need = simple ? 0.92 : cl.length <= 2 ? 0.75 : d0 ? 0.6 : 0.4;
+        if (sketchOK && sk.p > need && !(d0 && d0.kind === 'person')) {
+          const kind = NATIVE[sk.cat] || 'qd:' + sk.cat;
+          this.checkpoint();
+          cl.forEach((x, i) => { x.living = 'doodle'; delete x.hw; if (i === 0) x.doodle = { kind }; else delete x.doodle; consumed.add(x.id); });
+          this.toast(`Drew ${sketchInfo(sk.cat).name} — it's alive on the left ←`);
+          did = true;
+          continue;
+        }
       }
       // ---- doodles: stick figures, suns, houses… become polished living versions ----
       if (this.livingOn()) {
@@ -1371,6 +1422,68 @@ export class Board {
     }
     if (out.length) this.dirty();
     return out;
+  }
+  // A highlighter swipe over words (typed or handwritten) becomes a neat bar that covers
+  // exactly those words: straightened, centred on the line, as tall as the letters.
+  snapHighlight(s) {
+    const hb = bbox(s.pts);
+    const th = s.width * 4; // drawn thickness
+    if (hb.w < th * 1.2 || hb.h > Math.max(th * 2.2, hb.w * 0.6)) return false; // not a sideways swipe
+    const band = { minY: hb.minY - th / 2, maxY: hb.maxY + th / 2, cy: hb.cy };
+    const words = []; // { minX, maxX, minY, maxY }
+    // typed text: each word's box, measured in world units
+    const mc = this._mctx || (this._mctx = document.createElement('canvas').getContext('2d'));
+    for (const o of this.objects) {
+      if (o.type !== 'text' || !o.text) continue;
+      mc.font = `${o.size}px "Segoe UI", system-ui, sans-serif`;
+      let lines = o.text.split('\n');
+      if (o.wrap) lines = lines.flatMap((para) => {
+        const out = []; let cur = '';
+        for (const w of para.split(/(?<=\s)/)) { if (cur && mc.measureText(cur + w).width > o.wrap) { out.push(cur.trimEnd()); cur = w.trimStart(); } else cur += w; }
+        out.push(cur); return out;
+      });
+      lines.forEach((l, i) => {
+        const y0 = o.y + i * o.size * 1.25 + o.size * 0.12, y1 = y0 + o.size * 1.0;
+        let x = o.x;
+        for (const tok of l.split(/(\s+)/)) {
+          const w = mc.measureText(tok).width;
+          if (tok.trim()) words.push({ minX: x, maxX: x + w, minY: y0, maxY: y1, text: tok });
+          x += w;
+        }
+      });
+    }
+    // handwriting: ink strokes grouped into words by the gaps between them
+    const ink = this.objects.filter((o) => o.type === 'stroke' && !o.hl && o !== s && o.pts.length > 1).map((o) => ({ ...bbox(o.pts), ids: [o.id] }))
+      .filter((b) => { const ov = Math.min(b.maxY, band.maxY) - Math.max(b.minY, band.minY); return ov > 0.35 * Math.max(b.h, 1) && b.h < (band.maxY - band.minY) * 4 && b.maxX > hb.minX - th * 3 && b.minX < hb.maxX + th * 3; })
+      .sort((a, b) => a.minX - b.minX);
+    if (ink.length) {
+      const H = median(ink.map((b) => b.h)) || th;
+      let cur = { ...ink[0], ids: [...ink[0].ids] };
+      for (const b of ink.slice(1)) {
+        if (b.minX - cur.maxX > H * 0.5) { words.push(cur); cur = { ...b, ids: [...b.ids] }; }
+        else { cur.ids.push(...b.ids); cur.minX = Math.min(cur.minX, b.minX); cur.maxX = Math.max(cur.maxX, b.maxX); cur.minY = Math.min(cur.minY, b.minY); cur.maxY = Math.max(cur.maxY, b.maxY); }
+      }
+      words.push(cur);
+    }
+    // words the swipe actually covers: on its line, and mostly crossed by it
+    const hit = words.filter((w) => {
+      const vov = Math.min(w.maxY, band.maxY) - Math.max(w.minY, band.minY);
+      if (vov < 0.3 * (w.maxY - w.minY)) return false;
+      const ov = Math.min(w.maxX, hb.maxX) - Math.max(w.minX, hb.minX);
+      return ov > 0.35 * (w.maxX - w.minX);
+    });
+    if (!hit.length) return false;
+    // keep only the line nearest the swipe
+    const cy = (w) => (w.minY + w.maxY) / 2;
+    const ref = hit.reduce((a, b) => (Math.abs(cy(b) - band.cy) < Math.abs(cy(a) - band.cy) ? b : a));
+    const line = hit.filter((w) => Math.abs(cy(w) - cy(ref)) < (ref.maxY - ref.minY) * 0.6);
+    const U = unionBox(line.map((w) => box(w.minX, w.minY, w.maxX, w.maxY)));
+    const pad = U.h * 0.15;
+    s.raw = s.raw || s.pts;
+    s.pts = [[U.minX - pad, U.cy], [U.maxX + pad, U.cy]];
+    s.width = (U.h + pad * 2) / 4;
+    s.hlSnap = true;
+    return true;
   }
   trySnap(cl) {
     const s = cl[0];

@@ -1,9 +1,10 @@
 // Offline cache for the app shell (works on GitHub Pages under any sub-path).
-const CACHE = 'inklab-v16';
+const CACHE = 'inklab-v17';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg',
   'js/app.js', 'js/board.js', 'js/follow.js', 'js/living.js', 'js/doodles.js',
-  'js/circuit.js', 'js/numberline.js', 'js/topics.js', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
+  'js/circuit.js', 'js/numberline.js', 'js/topics.js', 'js/nets.js', 'js/sketch.js', 'js/handwriting.js', 'js/lexicon.js', 'js/buddy.js',
+  'models/sketchnet.json', 'models/sketchnet.bin', 'models/letternet.json', 'models/letternet.bin', 'vendor/matter.min.js', 'js/graph.js', 'js/mathparse.js', 'js/recognizer.js', 'js/shapes.js', 'js/solid.js', 'js/util.js',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

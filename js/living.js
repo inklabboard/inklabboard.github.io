@@ -12,6 +12,7 @@
 
 import { bbox, dist, rdp, pointSegDist, easeOut } from './util.js';
 import { drawDoodle, DOODLE_BODY } from './doodles.js';
+import { drawSketchThing, sketchInfo, SKETCH_BODY } from './sketch.js';
 import { buildCircuit, drawCircuit, circuitHit } from './circuit.js';
 import { buildNumberLine, drawNumberLine, numberLineHit, frogAt } from './numberline.js';
 
@@ -52,8 +53,10 @@ export class Living {
     const N = this.N, P = this.P;
     const nTop = 40, nH = Math.max(100, N.H - 110);
     const top = 48, bot = 100, pH = Math.max(100, P.H - top - bot);
-    const k = Math.min(P.W / Math.max(1, N.W), pH / nH);
-    const ox = (P.W - N.W * k) / 2, oy = top + (pH - nH * k) / 2;
+    // picture cards keep a column on the right; living things use the space beside it
+    const PW = Math.max(200, P.W - this.cardReserve());
+    const k = Math.min(PW / Math.max(1, N.W), pH / nH);
+    const ox = (PW - N.W * k) / 2, oy = top + (pH - nH * k) / 2;
     const f = (p) => {
       const [X, Y] = N.toScreen(p[0], p[1]);
       return P.toWorld(ox + X * k, oy + (Y - nTop) * k);
@@ -64,6 +67,11 @@ export class Living {
       return N.toWorld((X - ox) / k, (Y - oy) / k + nTop);
     };
     return f;
+  }
+
+  cardReserve() {
+    const T = this.app.topics;
+    return T && T.enabled() && T.cards.size && T.reserve ? T.reserve : 0;
   }
 
   // ---------- world bounds ----------
@@ -320,10 +328,18 @@ export class Living {
     const pts = list.flatMap((x) => x.pts.map(map));
     const b = bbox(pts);
     const w = Math.max(20, b.w), h = Math.max(20, b.h);
-    const kind = DOODLE_BODY[dk];
+    const qd = dk.startsWith('qd:') ? sketchInfo(dk.slice(3)) : null;
+    const kind = qd ? SKETCH_BODY[qd.beh] || null : DOODLE_BODY[dk];
     let body = null;
     const opt = { friction: 0.6, frictionAir: 0.01, restitution: 0.1, density: 0.0015 };
-    if (kind === 'walker') {
+    const S = Math.max(w, h);
+    if (qd && kind) {
+      // things recognised from Quick, Draw!: a body the size of the polished picture
+      if (kind === 'walker') { body = Bodies.rectangle(b.cx, b.cy, S * 0.72, S * 0.66, { ...opt, friction: 0.05, frictionStatic: 0, chamfer: { radius: S * 0.12 } }); Body.setInertia(body, Infinity); body.sleepThreshold = Infinity; }
+      else if (kind === 'ball') body = Bodies.circle(b.cx, b.cy, S * 0.42, { ...opt, restitution: 0.7, friction: 0.3 });
+      else if (kind === 'prop') body = Bodies.rectangle(b.cx, b.cy, S * 0.7, S * 0.66, { ...opt, chamfer: { radius: S * 0.1 } });
+      else if (kind === 'block') { body = Bodies.rectangle(b.cx, b.cy, S * 0.62, S * 0.82, opt); Body.setInertia(body, Infinity); }
+    } else if (kind === 'walker') {
       body = Bodies.rectangle(b.cx, b.cy, Math.max(10, h * 0.22), h, { ...opt, friction: 0.05, frictionStatic: 0 });
       Body.setInertia(body, Infinity);
       body.sleepThreshold = Infinity;
@@ -338,7 +354,8 @@ export class Living {
       kind: 'doodle', dk, key: this.doodleKey(list), color: '#ffffff', cons: [], strokeId: lead.id, body,
       static: !body, w, h, x: b.cx, y: b.cy, src: bbox(list.flatMap((x) => x.pts)),
       home: body ? { x: body.position.x, y: body.position.y, a: 0 } : { x: b.cx, y: b.cy, a: 0 },
-      st: { dir: Math.random() < 0.5 ? -1 : 1, phase: 0, walking: false, waving: false, timer: 2 + Math.random() * 3, stuck: 0 },
+      st: { dir: Math.random() < 0.5 ? -1 : 1, phase: 0, walking: false, waving: false, timer: 2 + Math.random() * 3, stuck: 0, seed: Math.random() * 100 },
+      beh: qd ? qd.beh : null,
     };
   }
   // the little person walks, turns at walls, stops now and then to wave
@@ -346,25 +363,58 @@ export class Living {
     const { Body } = this.M;
     const bnd = this.bounds();
     for (const e of this.entries.values()) {
-      if (e.kind !== 'doodle' || !e.body || e.dk !== 'person') continue;
+      const mover = e.dk === 'person' || ['walk', 'hop', 'slither', 'drive'].includes(e.beh);
+      if (e.kind !== 'doodle' || !e.body || !mover) continue;
       const B = e.body, st = e.st;
       st.grabbed = !!(this.grabbed && this.grabbed.body === B);
       if (e.held || st.grabbed) { st.walking = false; continue; }
       const onGround = Math.abs(B.velocity.y) < 0.4;
       st.timer -= dtMs / 1000;
       if (st.timer <= 0) {
-        if (st.walking) { st.walking = false; st.waving = Math.random() < 0.6; st.timer = 1.2 + Math.random() * 1.5; }
+        if (st.walking && e.beh === 'drive') { st.timer = 2 + Math.random() * 3; if (Math.random() < 0.3) st.dir *= -1; }
+        else if (st.walking) { st.walking = false; st.waving = Math.random() < 0.6; st.timer = 1.2 + Math.random() * 1.5; }
         else { st.walking = true; st.waving = false; if (Math.random() < 0.35) st.dir *= -1; st.timer = 3 + Math.random() * 4; }
       }
-      const half = e.h * 0.25;
+      const half = e.beh ? Math.max(e.w, e.h) * 0.4 : e.h * 0.25;
       if (B.position.x - half < bnd.x0 + 6) st.dir = 1;
       if (B.position.x + half > bnd.x1 - 6) st.dir = -1;
       if (st.walking && onGround) {
-        const speed = Math.max(0.6, e.h * 0.012);
+        const S = Math.max(e.w, e.h);
+        const speed = e.beh === 'drive' ? Math.max(1.6, S * 0.03) : e.beh === 'slither' ? Math.max(0.4, S * 0.006) : e.beh ? Math.max(0.6, S * 0.012) : Math.max(0.6, e.h * 0.012);
+        // hoppers jump along
+        if (e.beh === 'hop' && Math.abs(B.velocity.y) < 0.2) { st.hopT = (st.hopT || 0) + dtMs; if (st.hopT > 650) { st.hopT = 0; Body.setVelocity(B, { x: st.dir * speed * 2.2, y: -Math.sqrt(S) * 0.75 }); } st.phase += dtMs * 0.004; continue; }
         if (Math.abs(B.velocity.x) < speed * 0.2) { st.stuck += dtMs; if (st.stuck > 600) { st.dir *= -1; st.stuck = 0; } } else st.stuck = 0;
         Body.setVelocity(B, { x: st.dir * speed, y: B.velocity.y });
         st.phase += Math.abs(B.velocity.x) * dtMs * 0.012;
       }
+    }
+  }
+  // things without a physics body: fish swim and birds fly across, feathers drift down, balloons rise
+  floatPos(e, t) {
+    const bnd = { ...this.bounds() }, st = e.st, S = Math.max(e.w, e.h);
+    const R = this.cardReserve() / this.P.view.s;
+    if (R) bnd.x1 -= R; // swim and fly beside the picture cards, not behind them
+    const span = Math.max(20, Math.min((bnd.x1 - bnd.x0) * 0.32, Math.min(e.x - bnd.x0, bnd.x1 - e.x) - S * 0.5 + (R ? 0 : (bnd.x1 - bnd.x0) * 0.15)));
+    const k = t + st.seed;
+    switch (e.beh) {
+      case 'swim': case 'fly': {
+        const sp = e.beh === 'fly' ? 0.45 : 0.3;
+        const x = e.x + Math.sin(k * sp) * span;
+        st.dir = Math.cos(k * sp) > 0 ? 1 : -1;
+        return [x, e.y + Math.sin(k * (e.beh === 'fly' ? 1.7 : 1.1)) * S * 0.18];
+      }
+      case 'drift': case 'fall': {
+        if (e.beh === 'fall') return [e.x, e.y];
+        const fallH = Math.max(10, bnd.y1 - S * 0.5 - e.y);
+        const p = (k * 18) % (fallH + 60);
+        return [e.x + Math.sin(k * 1.3) * S * 0.6, e.y + Math.min(fallH, p)];
+      }
+      case 'rise': {
+        const up = Math.max(10, e.y - bnd.y0 - S * 0.6);
+        return [e.x + Math.sin(k * 0.8) * S * 0.3, e.y - ((k * 14) % up)];
+      }
+      case 'spin': return [e.x + Math.sin(k * 0.5) * S * 0.6, e.y];
+      default: return [e.x, e.y + Math.sin(k * 1.2) * 3];
     }
   }
   hold(e, now) {
@@ -496,7 +546,7 @@ export class Living {
   // ---------- simulation ----------
   step(now) {
     if (!this.enabled()) return;
-    const sig = [this.P.W, this.P.H, this.N.W, this.N.H].map(Math.round).join(',');
+    const sig = [this.P.W, this.P.H, this.N.W, this.N.H, this.cardReserve()].map(Math.round).join(',');
     if (sig !== this.sizeSig) {
       const had = this.sizeSig;
       this.sizeSig = sig;
@@ -634,12 +684,14 @@ export class Living {
       const grow = easeOut((now - e.born) / 500);
       let x, y;
       if (e.body) { x = e.body.position.x; y = e.body.position.y; }
+      else if (e.beh) [x, y] = this.floatPos(e, now / 1000);
       else { x = e.x + (e.dk === 'cloud' ? Math.sin(now / 4000 + e.x) * 30 : 0); y = e.y + (e.dk === 'heart' || e.dk === 'star' ? Math.sin(now / 900 + e.x) * 4 : 0); }
       const [X, Y] = P.toScreen(x, y);
       ctx.save();
       ctx.globalAlpha = grow;
       ctx.translate(X, Y); ctx.scale(0.85 + 0.15 * grow, 0.85 + 0.15 * grow); ctx.translate(-X, -Y);
-      drawDoodle(ctx, e.dk, X, Y, e.w * s, e.h * s, now / 1000, e.st);
+      if (e.beh) drawSketchThing(ctx, e.dk.slice(3), X, Y, e.w * s, e.h * s, now / 1000, e.st);
+      else drawDoodle(ctx, e.dk, X, Y, e.w * s, e.h * s, now / 1000, e.st);
       ctx.restore();
     }
     for (const e of this.bodies()) {

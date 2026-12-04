@@ -8,8 +8,9 @@
 // a topic are looked up, and results are cached in the browser. Offline, nothing appears.
 
 import { TOPIC_SKIP } from './follow.js';
+import { WORDS } from './lexicon.js';
 
-const CACHE_KEY = 'inklab-topics-v1';
+const CACHE_KEY = 'inklab-topics-v2';
 const MAP_URL = 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/83/Equirectangular_projection_SW.jpg/500px-Equirectangular_projection_SW.jpg';
 const STOP = new Set(('i a an the this that these those it he she they we you my our your his her their today yesterday tomorrow ' +
   'monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december ' +
@@ -17,6 +18,7 @@ const STOP = new Set(('i a an the this that these those it he she they we you my
   'example examples practice exercise exercises question questions answer answers title date name todo reminder reminders vocab vocabulary ' +
   'definition definitions key points chapter unit section page part step steps topic topics hello hi ok okay yes no and or but so then also ' +
   'what who when where why how mr mrs ms dr chapter project group groups due read write draw graph solve find show explain compare').split(/\s+/));
+const COMMON = new Set(WORDS);
 const KIND = {
   person: { icon: '👤', label: 'Person', color: '#4aa3ff' },
   place: { icon: '📍', label: 'Place', color: '#3ddc97' },
@@ -57,6 +59,21 @@ export function extractCandidates(lines) {
       const meaningful = words.filter((w) => !STOP.has(w.toLowerCase()));
       if (meaningful.length) add(words.join(' '), 'line');
     }
+    // key terms in ordinary sentences: words that are not everyday words
+    // ("the mitochondria is the powerhouse of the cell" → mitochondria)
+    {
+      const lw = line.toLowerCase().replace(/[^\p{L}\p{M}'’\- ]/gu, ' ').split(/\s+/).filter(Boolean);
+      const rare = (w) => w.length >= 5 && !STOP.has(w) && !COMMON.has(w) && !COMMON.has(w.replace(/(es|s)$/, '')) && !/['’]/.test(w);
+      let n = 0;
+      for (let k = 0; k < lw.length && n < 3; k++) {
+        if (!rare(lw[k])) continue;
+        // a two-word term first ("cell membrane", "solar system"), then the word itself
+        const nxt = lw[k + 1], prv = lw[k - 1];
+        if (prv && !STOP.has(prv) && !COMMON.has(prv) && prv.length >= 3) add(prv + ' ' + lw[k], 'term');
+        if (nxt && !STOP.has(nxt) && !COMMON.has(nxt) && nxt.length >= 3) add(lw[k] + ' ' + nxt, 'term');
+        add(lw[k], 'term'); n++;
+      }
+    }
     // "… about X", "the life of X"
     const ab = line.match(/\b(?:about|meet|learn(?:ing)?\s+about|stud(?:y|ying)|the\s+life\s+of|biography\s+of|who\s+was|what\s+(?:is|was|are|were))\s+(?:the\s+)?([\p{L}'’\-, ]{3,80}?)(?=[.;:!?]|$|\s+(?:who|which|in|on|at|during|because|with|from|to)\b)/iu);
     if (ab) for (const part of ab[1].split(/\s*,\s*|\s+and\s+/)) if (part.split(/\s+/).length <= 5) add(part.replace(/^(?:the|a|an)\s+/i, ''), 'about');
@@ -72,7 +89,9 @@ export function extractCandidates(lines) {
       add(name.replace(/^The\s+(?=\S+\s+\S)/, ''), n > 1 ? 'name' : start ? 'start' : 'word');
     }
   }
-  return out;
+  // a long paragraph should not flood the board: keep the first few key terms
+  let terms = 0;
+  return out.filter((c) => c.mode !== 'term' || ++terms <= 10);
 }
 
 // ---------- looking things up ----------
@@ -106,7 +125,7 @@ export async function lookupTopic(c) {
   };
   let s = await summary(c.mode === 'line' || c.mode === 'about' ? c.q.charAt(0).toUpperCase() + c.q.slice(1) : c.q);
   if (!s || s.type !== 'standard') {
-    if (c.mode === 'word' || c.mode === 'start') return null; // a single capitalised word must be an exact article
+    if (c.mode === 'word' || c.mode === 'start' || c.mode === 'term') return null; // a single word must be an exact article
     const sr = await getJSON(`${base}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(c.q)}&srlimit=1&format=json&origin=*`);
     const hit = sr.query && sr.query.search && sr.query.search[0];
     if (!hit) return null;
@@ -118,6 +137,10 @@ export async function lookupTopic(c) {
     if (!s || s.type !== 'standard') return null;
   }
   if (/disambiguation|topics referred to by the same term|Wikimedia list article/i.test(s.description || '')) return null;
+  // and the article must be about that word (mitochondria → Mitochondrion is fine, store → Retail is not)
+  if (c.mode === 'term') { const t = s.title.toLowerCase(), q = c.q.toLowerCase(); if (!t.startsWith(q.slice(0, Math.min(5, q.length - 1)))) return null; }
+  // a plain word in a sentence means the thing, not a film, band or surname of that name
+  if (c.mode === 'term' && /(film|album|song|single|band|surname|given name|television|tv series|video game|novel|magazine|newspaper|company|brand|rapper|singer|musician|footballer|wrestler)/i.test(s.description || '')) return null;
   const img = sizedThumb(s);
   if (!img && c.mode !== 'name') return null; // the picture is the point
   const d = {
@@ -131,7 +154,8 @@ export async function lookupTopic(c) {
       const cl = w.entities && w.entities[s.wikibase_item] && w.entities[s.wikibase_item].claims;
       const types = claimIds(cl, 'P31');
       if (types.includes('Q5')) { d.kind = 'person'; d.start = claimYear(cl, 'P569'); d.end = claimYear(cl, 'P570'); }
-      else if (types.includes('Q16521') || claimIds(cl, 'P105').length) d.kind = 'life';
+      else if (types.includes('Q16521') || types.includes('Q55983715') || claimIds(cl, 'P105').length || cl.P171 || cl.P225 ||
+        /(mammal|bird|reptile|amphibian|fish|insect|spider|plant|tree|flower|fungus|species|genus|animal|organism|cell|organelle)/i.test(d.desc)) d.kind = 'life';
       else if (types.some((t) => SPACE_TYPES.has(t)) || /planet|star|galaxy|moon|comet|asteroid|nebula/i.test(d.desc)) d.kind = 'space';
       else if (types.some((t) => EVENT_TYPES.has(t)) || cl.P580 || cl.P585) {
         d.kind = 'event';
@@ -181,7 +205,8 @@ export class Topics {
   scan() {
     if (!this.enabled()) { if (this.cards.size) { this.cards.clear(); this.P && this.P.dirty(); } return; }
     // typed text that is still being edited is read once it settles
-    const texts = this.N.objects.filter((o) => o.type === 'text' && o.text).map((o) => o.text);
+    const texts = this.N.objects.filter((o) => o.type === 'text' && o.text).map((o) => o.text)
+      .concat(this.N.objects.filter((o) => o.type === 'stroke' && o.hw && o.hw.text).map((o) => o.hw.text)); // handwritten words too
     const cands = extractCandidates(texts);
     const wanted = [];
     for (const c of cands) {
@@ -262,6 +287,7 @@ export class Topics {
     const { cols, W, compact } = best;
     const totalW = cols * W + (cols - 1) * 12;
     const left = busy ? P.W - totalW - 18 : (P.W - totalW) / 2;
+    this.reserve = busy && list.length ? totalW + 30 : 0; // living things keep out of this column
     const colH = new Array(cols).fill(top);
     for (const c of list) {
       const k = colH.indexOf(Math.min(...colH));
