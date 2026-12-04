@@ -42,3 +42,10 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 - `js/graph.js`: graph panel, adaptive plotting, marching squares, key points.
 - `js/follow.js`: reads the notes (typed text, recognized equations, sketches) and drives the playground.
 - `js/board.js` and `js/app.js`: the board, tools, pages, history, UI and persistence.
+
+## Credits
+
+- Physics engine: [Matter.js](https://brm.io/matter-js/) 0.20 by Liam Brummitt (MIT), in `vendor/`.
+- Sketch recognition model trained on Google's [Quick, Draw! dataset](https://github.com/googlecreativelab/quickdraw-dataset) (CC BY 4.0).
+- Handwritten-letter model trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset) (NIST).
+- Picture cards use the free [Wikipedia](https://www.wikipedia.org/) and [Wikidata](https://www.wikidata.org/) APIs; text and images keep their original licences.
