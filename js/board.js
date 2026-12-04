@@ -1309,6 +1309,23 @@ export class Board {
         const mathRes = this.tryMath(cl, manual);
         if (mathRes) { mathRes.forEach((id) => { consumed.add(id); mathIds.add(id); }); did = true; continue; }
       }
+      // ---- a bunch of circles drawn near each other stays a bunch of circles (not glasses, not a cube) ----
+      if (this.livingOn() && cl.length >= 2) {
+        const round = cl.filter((x) => {
+          const b = bbox(x.pts);
+          if (Math.max(b.w, b.h) * this.view.s < 60) return false;
+          const r = snapShape(x.pts, { open: true });
+          return r && (r.kind === 'circle' || r.kind === 'ellipse');
+        });
+        if (round.length >= 2 && round.length >= cl.length * 0.6) {
+          const ids = this.makeLiving(round);
+          if (ids.length) {
+            ids.forEach((id) => consumed.add(id)); did = true;
+            cl = cl.filter((x) => !ids.includes(x.id));
+            if (!cl.length) continue;
+          }
+        }
+      }
       // ---- handwriting and sketches (offline neural nets) ----
       if (this.livingOn()) {
         let sk = recognizeSketch(cl);

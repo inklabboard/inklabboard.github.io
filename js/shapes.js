@@ -127,6 +127,55 @@ export function arcCircle(pts) {
   if (L > Math.PI * 2 * r * 1.35) return null;
   return { kind: 'circle', open: true, r, pts: sampleEllipse(cx, cy, r, r, 72) };
 }
+// a hand-drawn circle: a lumpy, roundish loop, often with a tail past where it started.
+// Cut the tails at the closest pass, then the loop must be smooth (no corners) and fill its hull.
+export function roundLoop(pts) {
+  if (pts.length < 10) return null;
+  const b0 = bbox(pts), diag = Math.hypot(b0.w, b0.h) || 1;
+  const n = pts.length, k = Math.max(3, Math.floor(n * 0.35));
+  let best = Infinity, bi = 0, bj = n - 1;
+  for (let i = 0; i < k; i++) for (let j = n - k; j < n; j++) {
+    if (j - i < n * 0.5) continue;
+    const d = dist(pts[i], pts[j]);
+    if (d < best) { best = d; bi = i; bj = j; }
+  }
+  if (best > diag * 0.26) return null;
+  const loop = pts.slice(bi, bj + 1);
+  const b = bbox(loop), ar = b.w / (b.h || 1);
+  if (ar < 0.45 || ar > 2.2) return null;
+  // smooth: at most a kink or two (where the loop closes), never the 3+ sharp corners of a polygon.
+  // Turning is measured over short, even steps: a circle turns a little everywhere, a polygon a lot at its corners.
+  const R = resampleN(loop, 64), turn = [];
+  for (let i = 0; i < 64; i++) {
+    const a = R[(i + 62) % 64], c0 = R[i], c = R[(i + 2) % 64];
+    let d = Math.abs(Math.atan2(c[1] - c0[1], c[0] - c0[0]) - Math.atan2(c0[1] - a[1], c0[0] - a[0]));
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    turn.push(d);
+  }
+  let corners = 0;
+  for (let i = 0; i < 64; i++) {
+    const t = turn[i];
+    if (t > 0.8 && t >= turn[(i + 63) % 64] && t >= turn[(i + 1) % 64] && t >= turn[(i + 62) % 64] && t >= turn[(i + 2) % 64]) corners++;
+  }
+  if (corners > 2) return null;
+  // round, not dented: the loop fills most of its convex hull
+  const area = (P) => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return Math.abs(a) / 2; };
+  const hull = (P) => {
+    const q = P.slice().sort((u, v) => u[0] - v[0] || u[1] - v[1]);
+    const cr = (o, a, c) => (a[0] - o[0]) * (c[1] - o[1]) - (a[1] - o[1]) * (c[0] - o[0]);
+    const lo = [], up = [];
+    for (const p of q) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (const p of q.reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    return lo.slice(0, -1).concat(up.slice(0, -1));
+  };
+  const ha = area(hull(loop));
+  if (!ha || area(loop) / ha < 0.82) return null;
+  // it fills its box like an ellipse does (π/4 ≈ 0.785), not like a box
+  const fill = area(loop) / (b.w * b.h || 1);
+  if (fill < 0.6 || fill > 0.9) return null;
+  if (ar > 0.8 && ar < 1.25) { const r = (b.w + b.h) / 4; return { kind: 'circle', loose: true, pts: sampleEllipse(b.cx, b.cy, r, r, 72) }; }
+  return { kind: 'ellipse', loose: true, pts: sampleEllipse(b.cx, b.cy, b.w / 2, b.h / 2, 72) };
+}
 export function snapShape(pts, opt) {
   if (pts.length < 4) return null;
   const b = bbox(pts);
@@ -141,7 +190,7 @@ export function snapShape(pts, opt) {
     else if (Math.abs(deg - 90) < 5) c = [a[0], c[1]];
     return { kind: 'line', pts: densify([a, c]) };
   }
-  if (closedness(pts) > 0.22 || L < diag * 2.2) return opt && opt.open ? arcCircle(pts) : null;
+  if (closedness(pts) > 0.22 || L < diag * 2.2) return opt && opt.open ? arcCircle(pts) || roundLoop(pts) : null;
   const ef = ellipseFit(pts);
   const poly = rdp(pts, diag * 0.06);
   // drop duplicate closing vertex
@@ -155,6 +204,7 @@ export function snapShape(pts, opt) {
     }
     return { kind: 'ellipse', pts: sampleEllipse(b.cx, b.cy, b.w / 2, b.h / 2, 72) };
   }
+  if (opt && opt.open) { const rl = roundLoop(pts); if (rl) return rl; }
   // merge vertices that are too close
   const v = [];
   for (const p of verts) if (!v.length || dist(v[v.length - 1], p) > diag * 0.12) v.push(p);
