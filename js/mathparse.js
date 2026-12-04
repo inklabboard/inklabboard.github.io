@@ -8,7 +8,7 @@ export const FUNCS = {
   asin: Math.asin, acos: Math.acos, atan: Math.atan,
   sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
   ln: Math.log, log: Math.log10, lg: Math.log10, exp: Math.exp,
-  sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, sign: Math.sign,
+  sqrt: Math.sqrt, cbrt: Math.cbrt, abs: Math.abs, floor: Math.floor, ceil: Math.ceil, sign: Math.sign,
 };
 export const CONSTS = { pi: Math.PI, 'π': Math.PI, e: Math.E };
 const NAMES = [...Object.keys(FUNCS), 'pi'].sort((a, b) => b.length - a.length);

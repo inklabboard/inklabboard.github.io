@@ -26,7 +26,7 @@ class App {
     this.bindKeys();
     loadTemplates();
     window.addEventListener('beforeunload', () => this.saveNow());
-    if (!localStorage.getItem('inklab.seenHelp')) setTimeout(() => this.openHelp(), 400);
+    // start as two blank boards; help is on the ? button
   }
 
   // ---------- persistence ----------

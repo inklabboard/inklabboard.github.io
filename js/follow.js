@@ -15,10 +15,11 @@ const SOLID_WORDS = [
   ['tetrahedron', /tetrahedron|四面体|三棱锥/i],
   ['octahedron', /octahedron|八面体/i],
   ['cuboid', /cuboid|rectangular\s+(prism|box|solid)|\bbox\b|长方体/i],
-  ['cube', /\bcubes?\b|正方体|立方体/i],
+  ['cube', /\bcubes?\b(?!\s+roots?)|正方体|立方体/i],
   ['frustum', /frustum|truncated\s+cone|圆台/i],
   ['cylinder', /cylinders?|圆柱/i],
   ['cone', /\bcones?\b|圆锥/i],
+  ['triPrism', /(?<!(pentagonal|octagonal|rectangular|square|hexagonal)\s+)\bprisms?\b|棱柱/i],
   ['sphere', /(?<!inscribed\s)spheres?\b|\bball\b|(?<!内切)球/i],
 ];
 
@@ -34,6 +35,7 @@ const CONCEPTS = [
   [/hyperbola|reciprocal|inverse\s+proportion|反比例|双曲线/i, 'y=k/x'],
   [/absolute\s+value|绝对值/i, 'y=abs(x)'],
   [/square\s+root|平方根/i, 'y=sqrt(x)'],
+  [/cube\s+root|立方根/i, 'y=cbrt(x)'],
   [/linear\s+(function|equation|graph)|slope|一次函数|直线方程/i, 'y=kx+b'],
   [/\bcircle\s+(equation|graph)|圆的方程/i, 'x^2+y^2=r^2'],
   [/\bellipse\s+(equation|graph)|椭圆/i, 'x^2/4+y^2=1'],
@@ -74,8 +76,10 @@ export function findEquation(line) {
       if (!eq.ok) continue;
       // reject "equations" that are really words glued together
       if (eq.params.length > 3 || eq.params.some((p) => p.length > 1)) continue;
-      if (cand.split(/\s+/).some((w) => /^[a-z]{2,}$/i.test(w) && !/^(sin|cos|tan|sqrt|abs|log|ln|exp|pi|arcsin|arccos|arctan|[xy]+)$/i.test(w))) continue;
-      if (/[a-z]{4,}/i.test(cand.replace(/sin|cos|tan|sqrt|abs|log|ln|exp|pi|arcsin|arccos|arctan/gi, ''))) continue;
+      // short letter groups like mx, bx, kx are coefficient·variable, not English words
+      const mathy = (w) => /^(sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan|[xy]+)$/i.test(w) || /^[a-z]x$/.test(w);
+      if (cand.split(/[\s+\-*/^()=]+/).some((w) => /^[a-z]{2,}$/i.test(w) && !mathy(w))) continue;
+      if (/[a-z]{4,}/i.test(cand.replace(/sin|cos|tan|sqrt|cbrt|abs|log|ln|exp|pi|arcsin|arccos|arctan/gi, ''))) continue;
       if (!/[xy]/.test(cand.replace(/exp/g, ''))) continue;
       best = { text: cand, eq };
     }
@@ -121,11 +125,14 @@ export class Follower {
   followLine(line, link) {
     const P = this.P;
     let made = null;
-    // 1. equations → shared graph
-    const found = findEquation(line);
-    let src = found && found.text;
-    if (!src && !findSolid(line)) for (const [re, eq] of CONCEPTS) if (re.test(line)) { src = eq; break; }
-    if (src) {
+    // 1. equations → shared graph (a line may hold several: "y=x^2-3 and y=2x")
+    const srcs = [];
+    for (const part of line.split(/\s+and\s+|[;，；]|,\s+(?=[a-z]\s*(?:\(x\))?\s*=)|和|与|以及/i)) {
+      const found = findEquation(part);
+      if (found) srcs.push(found.text);
+    }
+    if (!srcs.length && !findSolid(line)) for (const [re, eq] of CONCEPTS) if (re.test(line)) { srcs.push(eq); break; }
+    for (const src of srcs) {
       const g = this.graph();
       const c = addCurve(g, src);
       if (c) {
@@ -218,7 +225,7 @@ export class Follower {
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
     P.view = { s: 1, tx: 0, ty: 0 };
-    const top = 52, bottom = 84, pad = 16;
+    const top = 52, bottom = 132, pad = 16; // bottom leaves room for the object toolbar above the AI orb
     const A = { x: pad, y: top, w: P.W - pad * 2, h: P.H - top - bottom };
     if (A.w < 50 || A.h < 50) return;
     let gA = null, sA = null;

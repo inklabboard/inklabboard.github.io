@@ -313,16 +313,6 @@ export class Board {
       }
       ctx.stroke();
     }
-    if (this.role === 'playground' && !this.objects.length) {
-      ctx.fillStyle = 'rgba(235,240,244,0.5)';
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const cx = this.W / 2, cy = this.H / 2 - 20;
-      ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText('This side follows your notes →', cx, cy - 30);
-      ctx.font = '14px "Segoe UI", system-ui, sans-serif';
-      ['Write or type an equation: y = x² − 3, y = A sin x + B', 'Name a shape: cube, cylinder, cone, pyramid, 圆柱…', 'Then: “hexagon cross-section”, “net”, “split”, “volume”', 'Or sketch a solid in your notes — it appears here in 3D']
-        .forEach((l, i) => ctx.fillText(l, cx, cy + i * 24));
-    }
     const drag = this.dragSel;
     for (const o of this.objects) {
       const moving = drag && this.sel.has(o.id);
