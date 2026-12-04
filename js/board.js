@@ -1437,7 +1437,7 @@ export class Board {
         }
       }
       // ---- 3D ----
-      if (S.solids && cl.length >= 2 && !textLines) {
+      if (S.solids && cl.length >= 2 && !textLines && (manual || this.livingOn() || !this.inkIsWriting(cl))) {
         const r = recognizeSolid(cl.map((s) => s.pts));
         if (r && r.confidence >= (manual ? 0.5 : 0.62)) {
           const H = this.host;
@@ -1562,6 +1562,17 @@ export class Board {
       if (h < 14 || h > 300) return false;
       return line.every((x) => { const b = bbox(x.pts); return b.h <= B.h * 1.05 && b.w <= B.h * 1.6; });
     });
+  }
+  // boards without the handwriting reader (the playground, one-board layouts): letters written
+  // side by side must not be read as a 3D sketch. A solid's strokes overlap (front and back faces,
+  // top and bottom rims); a word's strokes sit next to each other along a line.
+  inkIsWriting(cl) {
+    if (cl.length < 3) return false;
+    if (splitLines(cl.map((s) => s.pts)).length >= 2 && this.writingLike(cl)) return true;
+    const B = unionBox(cl.map((x) => bbox(x.pts)));
+    if (B.w < 1.3 * B.h) return false;
+    const sumW = cl.reduce((t, x) => t + bbox(x.pts).w, 0);
+    return sumW < 1.5 * B.w;
   }
   livingOn() { return this.role === 'notes' && this.app.layout === 'notes' && this.app.settings.living !== false && !!this.app.living; }
   // a straight line drawn just under writing is an underline, not a ramp
