@@ -195,35 +195,68 @@ export function roughPolygon(pts) {
   else if (dist(pts[0], pts[n - 1]) <= diag * 0.3) loop = pts;
   else return null;
   if (pathLength(loop) < diag * 1.8) return null;
-  const M = 72, R = resampleN(loop, M), w = 3;
-  // turning over a short window, so a rounded corner still counts as one corner
-  const turn = [];
+  const M = 96, R = resampleN(loop, M), w = 3;
+  // turning over a short window, so a rounded corner still counts as one corner (signed: stars turn both ways)
+  const turn = [], sgn = [];
   for (let i = 0; i < M; i++) {
     const a = R[(i - w + M) % M], c0 = R[i], c = R[(i + w) % M];
-    let d = Math.abs(Math.atan2(c[1] - c0[1], c[0] - c0[0]) - Math.atan2(c0[1] - a[1], c0[0] - a[0]));
-    if (d > Math.PI) d = 2 * Math.PI - d;
-    turn.push(d);
+    let d = Math.atan2(c[1] - c0[1], c[0] - c0[0]) - Math.atan2(c0[1] - a[1], c0[0] - a[0]);
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    turn.push(Math.abs(d)); sgn.push(Math.sign(d));
   }
   const cand = [];
   for (let i = 0; i < M; i++) {
-    if (turn[i] < 0.75) continue;
+    if (turn[i] < 0.62) continue;
     let peak = true;
-    for (let o = 1; o <= 5 && peak; o++) if (turn[(i + o) % M] > turn[i] || turn[(i - o + M) % M] > turn[i]) peak = false;
-    if (peak && !cand.some((j) => Math.min(Math.abs(j - i), M - Math.abs(j - i)) <= 5)) cand.push(i);
+    for (let o = 1; o <= 4 && peak; o++) if (turn[(i + o) % M] > turn[i] || turn[(i - o + M) % M] > turn[i]) peak = false;
+    if (peak && !cand.some((j) => Math.min(Math.abs(j - i), M - Math.abs(j - i)) <= 4)) cand.push(i);
   }
-  if (cand.length !== 3 && cand.length !== 4) return null;
   cand.sort((a, b) => a - b);
+  // a star: ten corners, turning out and in by turns
+  if (cand.length === 10) {
+    const s0 = sgn[cand[0]];
+    if (cand.every((i, k) => sgn[i] === (k % 2 ? -s0 : s0))) {
+      const P = cand.map((i) => R[i]);
+      const cx = P.reduce((a, p) => a + p[0], 0) / 10, cy = P.reduce((a, p) => a + p[1], 0) / 10;
+      const rs = P.map((p) => Math.hypot(p[0] - cx, p[1] - cy));
+      const outerFirst = rs[0] > rs[1];
+      const out = P.filter((_, k) => (k % 2 === 0) === outerFirst), inn = P.filter((_, k) => (k % 2 === 0) !== outerFirst);
+      const ro = out.reduce((a, p) => a + Math.hypot(p[0] - cx, p[1] - cy), 0) / 5, ri = inn.reduce((a, p) => a + Math.hypot(p[0] - cx, p[1] - cy), 0) / 5;
+      if (ri < ro * 0.75) {
+        const a0 = Math.atan2(out[0][1] - cy, out[0][0] - cx);
+        const st = Array.from({ length: 10 }, (_, k) => { const rr = k % 2 ? ri : ro, a = a0 + k * Math.PI / 5; return [cx + rr * Math.cos(a), cy + rr * Math.sin(a)]; });
+        return { kind: 'star', rough: true, pts: densify([...st, st[0]]) };
+      }
+    }
+    return null;
+  }
+  if (cand.length < 3 || cand.length > 6) return null;
+  // every corner turns the same way: a convex outline
+  if (!cand.every((i) => sgn[i] === sgn[cand[0]])) return null;
   const V = cand.map((i) => R[i]);
   // every side is about straight
   for (let c = 0; c < cand.length; c++) {
     const i0 = cand[c], i1 = cand[(c + 1) % cand.length], A = V[c], B = V[(c + 1) % V.length];
     const len = dist(A, B);
-    if (len < diag * 0.15) return null;
+    if (len < diag * 0.12) return null;
     for (let i = i0; i !== i1; i = (i + 1) % M) {
       const P = R[i];
       const dev = Math.abs((B[0] - A[0]) * (A[1] - P[1]) - (A[0] - P[0]) * (B[1] - A[1])) / (len || 1);
       if (dev > Math.max(len * 0.12, diag * 0.05)) return null;
     }
+  }
+  if (V.length >= 5) {
+    // nearly equal sides: a true regular pentagon / hexagon, turned the way it was drawn
+    const n = V.length, cx = V.reduce((a, p) => a + p[0], 0) / n, cy = V.reduce((a, p) => a + p[1], 0) / n;
+    const sides = V.map((p, i) => dist(p, V[(i + 1) % n])), ms = sides.reduce((a, b) => a + b, 0) / n;
+    if (sides.every((x) => Math.abs(x - ms) < ms * 0.25)) {
+      const r = V.reduce((a, p) => a + Math.hypot(p[0] - cx, p[1] - cy), 0) / n;
+      const a0 = Math.atan2(V[0][1] - cy, V[0][0] - cx);
+      const reg = Array.from({ length: n }, (_, k) => { const a = a0 + (sgn[cand[0]] || 1) * k * 2 * Math.PI / n; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; });
+      return { kind: 'polygon', sides: n, rough: true, pts: densify([...reg, reg[0]]) };
+    }
+    return { kind: 'polygon', sides: n, rough: true, pts: densify([...V, V[0]]) };
   }
   if (V.length === 3) return { kind: 'triangle', rough: true, pts: densify([...V, V[0]]) };
   const axis = V.every((p, i) => {

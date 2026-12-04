@@ -116,7 +116,11 @@ const R = {
         if (vv.length === 5 && per / outl < 1.15) {
           const top = vv.reduce((m, p) => (p[1] < m[1] ? p : m), vv[0]);
           const others = vv.filter((p) => p !== top);
-          if (top[0] > big.b.minX + big.b.w * 0.3 && top[0] < big.b.maxX - big.b.w * 0.3 && others.every((p) => p[1] > top[1] + big.b.h * 0.2)) return { kind: 'house' };
+          // a house has upright walls under its roof; a pentagon's lower sides slant in
+          const byY = others.slice().sort((p, q) => p[1] - q[1]);
+          const eaves = byY.slice(0, 2).sort((p, q) => p[0] - q[0]), feet = byY.slice(2).sort((p, q) => p[0] - q[0]);
+          const upright = [0, 1].every((k) => Math.abs(feet[k][0] - eaves[k][0]) < 0.2 * Math.abs(feet[k][1] - eaves[k][1]));
+          if (upright && top[0] > big.b.minX + big.b.w * 0.3 && top[0] < big.b.maxX - big.b.w * 0.3 && others.every((p) => p[1] > top[1] + big.b.h * 0.2)) return { kind: 'house' };
         }
       }
     }

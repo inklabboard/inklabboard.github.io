@@ -20,7 +20,7 @@ const GRAVITY = { earth: 1, moon: 0.165, space: 0 };
 const GRAVITY_LABEL = { earth: '🌍 Earth', moon: '🌙 Moon', space: '🚀 Space' };
 const HOLD_MS = 1400; // new drawings wait a moment so you can keep adding parts (wheels, arrows…)
 const LAUNCH = 0.055; // arrow length (px) → launch speed (px per physics step)
-const CLOSED = new Set(['circle', 'ellipse', 'rectangle', 'square', 'triangle', 'quadrilateral', 'polygon', 'blob']);
+const CLOSED = new Set(['circle', 'ellipse', 'rectangle', 'square', 'triangle', 'quadrilateral', 'polygon', 'star', 'blob']);
 
 export class Living {
   constructor(app) {
