@@ -63,6 +63,26 @@ export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) 
 
 const LINK_COLORS = ['#3ddc97', '#4aa3ff', '#ffd23f', '#ff9f43', '#c08bff', '#ff7ac6'];
 
+// multiply out simple brackets: "4(x − 1)" → "4x − 4", "−2(3 − x)" → "−6 + 2x"; null when there is nothing to do
+function expandBrackets(s) {
+  let done = false;
+  const out = String(s).replace(/[−–]/g, '-').replace(/(?<![a-z0-9.)])([+\-]?\s*\d*\.?\d*)\s*\(\s*([^()]+?)\s*\)(?!\s*[(a-z0-9^²])/gi, (m, k, inner) => {
+    const ks = k.replace(/\s+/g, '');
+    const f = ks === '' || ks === '+' ? 1 : ks === '-' ? -1 : parseFloat(ks);
+    if (!isFinite(f)) return m;
+    const terms = inner.replace(/\s+/g, '').match(/[+\-]?[^+\-]+/g);
+    if (!terms || !terms.every((t) => /^[+\-]?(\d*\.?\d*)([a-z])?$/i.test(t))) return m;
+    done = true;
+    return ' ' + terms.map((t) => {
+      const [, num, v] = t.match(/^([+\-]?\d*\.?\d*)([a-z])?$/i);
+      const c = (num === '' || num === '+' ? 1 : num === '-' ? -1 : parseFloat(num)) * f;
+      const mag = Math.abs(+c.toFixed(6));
+      return (c < 0 ? '- ' : '+ ') + (v ? (mag === 1 ? '' : mag) + v : mag);
+    }).join(' ') + ' ';
+  });
+  return done ? out.replace(/^\s*\+\s*/, '').replace(/=\s*\+\s*/, '= ').replace(/^\s*-\s+/, '-').replace(/=\s*-\s+/, '= -').replace(/\s+/g, ' ').trim() : null;
+}
+
 function normalizeMath(s) {
   return s
     .replace(/[²]/g, '^2').replace(/[³]/g, '^3')
@@ -286,7 +306,9 @@ export class Follower {
       return F;
     }
     // an equation with one unknown ("2x + 3 = 7") → a balance scale
-    const lin = linearInfo(line.replace(/^[^=:]*:\s*/, (m) => (/[a-z]{3,}/i.test(m) ? '' : m)));
+    const bare = line.replace(/^[^=:]*:\s*/, (m) => (/[a-z]{3,}/i.test(m) ? '' : m));
+    // "4(x − 1) = 12": the brackets are multiplied out for the balance ("4x − 4 = 12")
+    const lin = linearInfo(bare) || (/\(/.test(bare) && /=/.test(bare) ? linearInfo(expandBrackets(bare) || '') : null);
     const graphing = P.objects.some((x) => x.type === 'graph' && x.curves.length);
     const trivial = lin && lin.P.sides.every((ts) => ts.length === 1); // "x = 3": a line on a graph, if one is up
     // a step under an equation works the same balance instead of making another:

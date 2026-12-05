@@ -54,7 +54,7 @@ Push this folder to a repository, then go to **Settings → Pages → Deploy fro
 - `js/science.js`, `js/cell.js`: science diagrams and cells.
 - `js/fraction.js`, `js/algebra.js`, `js/chem.js`, `js/quantum.js`: the fraction, balance, chemistry and quantum panels.
 - `js/tools.js`: the tool orb's toolkit; `js/trace.js` and `js/paper.js`: reading pictures.
-- `dev/`: test harnesses (`sloppy.js` for handwriting and shapes, `pictest.js` for pictures), run from the browser console.
+- `dev/`: test harnesses (`selftest.js` presses every tool and board command, `sloppy.js` for handwriting and shapes, `pictest.js` for pictures), run from the browser console.
 - `js/board.js` and `js/app.js`: the board, tools, pages, history, UI and persistence.
 
 ## Credits

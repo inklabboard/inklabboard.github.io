@@ -465,13 +465,29 @@ export function recognizeSolid(strokes) {
   const deg = new Map();
   for (const e of edges) for (const v of e.split('-')) deg.set(v, (deg.get(v) || 0) + 1);
   const maxDeg = Math.max(...deg.values());
-  if (V >= 7 && E >= 9) {
+  // a solid is drawn as one connected figure (a house with a door inside is two), and a box
+  // in 3D has corners where three edges meet (a flat box with a roof has at most two)
+  const link = new Map();
+  for (const e of edges) { const [p, q] = e.split('-'); (link.get(p) || link.set(p, []).get(p)).push(q); (link.get(q) || link.set(q, []).get(q)).push(p); }
+  let biggest = 0;
+  for (const seen = new Set(), keys = [...link.keys()]; keys.length;) {
+    const k = keys.pop(); if (seen.has(k)) continue;
+    let n = 0; const st = [k]; seen.add(k);
+    while (st.length) { const v = st.pop(); n++; for (const w of link.get(v)) if (!seen.has(w)) { seen.add(w); st.push(w); } }
+    biggest = Math.max(biggest, n);
+  }
+  if (biggest < link.size * 0.85) return null;
+  const threes = [...deg.values()].filter((d) => d >= 3).length;
+  // its depth edges are slanted and parallel (a roof's two slopes are not)
+  const slants = segs.map(([a, b]) => ((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + 180) % 180).filter((g) => g % 90 > 15 && g % 90 < 75);
+  const depth = slants.some((g, i) => slants.some((h, j) => j !== i && Math.min(Math.abs(g - h), 180 - Math.abs(g - h)) < 15));
+  if (V >= 7 && E >= 9 && threes >= 3 && depth) {
     const cuboid = ar > 1.55 || ar < 0.62;
     return res(cuboid ? 'cuboid' : 'cube', Math.min(1, E / 12 + 0.1), cuboid ? { w: Math.max(1, ar) * 1.4, h: Math.max(1, 1 / ar) * 1.4, d: 1.2 } : {});
   }
   if (V === 6 && E >= 8) return res('triPrism', 0.8);
   if (V === 5 && E >= 7 && maxDeg >= 4) return res('squarePyramid', 0.82);
   if (V === 4 && E >= 5) return res('tetrahedron', 0.8);
-  if (V >= 5 && E >= 7) return res(V >= 7 ? 'cube' : 'squarePyramid', 0.55);
+  if (V >= 5 && E >= 7 && (V < 7 || depth)) return res(V >= 7 ? 'cube' : 'squarePyramid', 0.55);
   return null;
 }

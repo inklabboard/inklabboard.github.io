@@ -351,6 +351,9 @@ export class Board {
   clearPage() {
     if (!this.objects.length) return;
     this.checkpoint();
+    // clearing the notes clears what they drew on the left too (one Undo brings both back)
+    const P = this.role === 'notes' && this.host !== this ? this.host : null;
+    if (P && P.objects.length) { P.checkpoint(); this.markPaired(); P.page.objects = []; P.setActive(null); P.changed(); }
     this.page.objects = [];
     this.setActive(null);
     this.sel.clear();
@@ -1046,7 +1049,12 @@ export class Board {
         if (!b) return;
         const a = b.dataset.s;
         const objs = [...this.sel].map((id) => this.find(id)).filter(Boolean);
-        if (a === 'del') { this.checkpoint(); this.page.objects = this.objects.filter((o) => !this.sel.has(o.id)); this.sel.clear(); this.setActive(null); }
+        if (a === 'del') {
+          this.checkpoint();
+          // deleted lines take what they drew on the left with them
+          if (this.role === 'notes') for (const o of objs) if (o.type === 'text' && o.link) this.app.follow.onText(o, this, true);
+          this.page.objects = this.objects.filter((o) => !this.sel.has(o.id)); this.sel.clear(); this.setActive(null);
+        }
         if (a === 'dup') {
           this.checkpoint();
           const off = 30 / this.view.s;
@@ -1088,7 +1096,12 @@ export class Board {
     for (const o of this.objects) {
       if (o.type === 'text' || o.type === 'tag') {
         const b = this.objBox(o);
-        if (wx > b.minX - r && wx < b.maxX + r && wy > b.minY - r && wy < b.maxY + r) { changed = true; continue; }
+        if (wx > b.minX - r && wx < b.maxX + r && wy > b.minY - r && wy < b.maxY + r) {
+          changed = true;
+          // an erased line takes what it drew on the left with it
+          if (this.role === 'notes' && o.type === 'text' && o.link) this.app.follow.onText(o, this, true);
+          continue;
+        }
         out.push(o); continue;
       }
       if (o.type !== 'stroke') { out.push(o); continue; }
@@ -1846,10 +1859,13 @@ export class Board {
       const L = pathLength(sh.pts) * vs;
       if (L < 50) continue;
       const a = sh.pts[0], z = sh.pts[sh.pts.length - 1];
+      // a shaft is an open stroke: a closed box or ring with a roof or hat on it is not an arrow
+      if (dist(a, z) * vs < Math.max(24, sizeOf(sh) * 0.2)) continue;
+      // and the head is small beside it (a roof as wide as the box is no arrowhead)
       for (const h of cl) {
         if (h === sh || h.living || h.hl || used.includes(h.id)) continue;
         const hs = sizeOf(h);
-        if (hs < 6 || hs > Math.max(44, L * 0.45)) continue;
+        if (hs < 6 || hs > Math.max(44, L * 0.45) || hs > sizeOf(sh) * 0.7) continue;
         const v = rdp(h.pts, Math.max(2, hs * 0.18) / vs);
         if (v.length !== 3) continue;
         const [p0, ap, p2] = v;
