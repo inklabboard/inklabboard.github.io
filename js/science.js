@@ -415,6 +415,252 @@ function microMacro(ctx, x, y, w, h, t) {
   label(ctx, 'sizes in metres: each tick is 10 billion times bigger than the last', x + w / 2, y + h - 6, { size: 11, color: MUTED, weight: '500' });
 }
 
+// ---------- more physics ----------
+function emSpectrum(ctx, x, y, w, h, t) {
+  const bands = [['Radio', '#8a6bc9', 'broadcasting', '> 1 m'], ['Microwave', '#6b7fd9', 'cooking, phones', '1 mm'], ['Infrared', '#d9603b', 'heat, remotes', '700 nm'], ['Visible', null, 'what we see', '400–700 nm'], ['Ultraviolet', '#b46bff', 'sunburn', '10 nm'], ['X-ray', '#5fb6c9', 'bones', '0.01 nm'], ['Gamma', '#3ddc97', 'radioactivity', '< 0.01 nm']];
+  const bw = (w - 20) / bands.length, by = y + h * 0.42, bh = h * 0.16;
+  bands.forEach(([n, c, use, lam], i) => {
+    const bx = x + 10 + i * bw;
+    if (c) { ctx.fillStyle = c; ctx.fillRect(bx, by, bw - 2, bh); }
+    else { const g = ctx.createLinearGradient(bx, 0, bx + bw, 0); ['#ff3030', '#ff9a30', '#ffee40', '#40d040', '#3080ff', '#7040d0'].forEach((cc, k) => g.addColorStop(k / 5, cc)); ctx.fillStyle = g; ctx.fillRect(bx, by, bw - 2, bh); }
+    label(ctx, n, bx + bw / 2, by - 12, { size: 12 });
+    label(ctx, use, bx + bw / 2, by + bh + 14, { size: 10, color: MUTED, weight: '500' });
+    label(ctx, lam, bx + bw / 2, by + bh + 28, { size: 10, color: '#cfd8df', weight: '500' });
+  });
+  // a wave that gets shorter left to right
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.6; ctx.beginPath();
+  let ph = 0;
+  for (let X = 0; X <= w - 20; X += 1.5) { const u = X / (w - 20), k = 0.02 * Math.pow(30, u); ph += k * 1.5; const Y = y + h * 0.2 + Math.sin(ph - t * 4) * h * 0.08; X ? ctx.lineTo(x + 10 + X, Y) : ctx.moveTo(x + 10 + X, Y); }
+  ctx.stroke();
+  arrow(ctx, x + 10, y + h - 14, x + w - 10, y + h - 14, '#ffd23f', 1.6, 9);
+  label(ctx, 'longer wavelength, lower energy', x + 12, y + h - 26, { size: 11, align: 'left', color: '#ffd23f', weight: '500' });
+  label(ctx, 'shorter wavelength, higher energy', x + w - 12, y + h - 26, { size: 11, align: 'right', color: '#ffd23f', weight: '500' });
+}
+function magnet(ctx, x, y, w, h, t) {
+  const cx = x + w / 2, cy = y + h / 2, mw = Math.min(w * 0.36, 220), mh = Math.min(h * 0.16, 48);
+  // field lines: leave the N pole, curve round and enter the S pole (arrows travel along them)
+  const nx = cx + mw / 2, sx = cx - mw / 2;
+  const bez = (p0, p1, p2, p3, u) => { const q = 1 - u; return [q * q * q * p0[0] + 3 * q * q * u * p1[0] + 3 * q * u * u * p2[0] + u * u * u * p3[0], q * q * q * p0[1] + 3 * q * q * u * p1[1] + 3 * q * u * u * p2[1] + u * u * u * p3[1]]; };
+  for (let k = 1; k <= 5; k++) for (const side of [-1, 1]) {
+    const off = mh * 0.42 * (k / 5), H = (h * 0.32) * (k / 5) ** 0.9, d = mw * 0.4 + k * w * 0.065;
+    const P0 = [nx, cy + side * off], P1 = [nx + d, cy + side * (off + H * 1.15)], P2 = [sx - d, cy + side * (off + H * 1.15)], P3 = [sx, cy + side * off];
+    ctx.strokeStyle = 'rgba(124,192,255,0.55)'; ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(...P0); ctx.bezierCurveTo(...P1, ...P2, ...P3); ctx.stroke();
+    const u = (t * 0.15 + k * 0.17 + (side > 0 ? 0.5 : 0)) % 1, a = bez(P0, P1, P2, P3, u), b = bez(P0, P1, P2, P3, Math.min(1, u + 0.02));
+    arrow(ctx, a[0], a[1], b[0] + (b[0] - a[0]) * 2, b[1] + (b[1] - a[1]) * 2, '#7cc0ff', 1.3, 7);
+  }
+  ctx.strokeStyle = 'rgba(124,192,255,0.55)'; ctx.beginPath(); ctx.moveTo(cx - w * 0.48, cy); ctx.lineTo(sx, cy); ctx.moveTo(nx, cy); ctx.lineTo(cx + w * 0.48, cy); ctx.stroke();
+  arrow(ctx, cx + w * 0.4, cy, cx + w * 0.44, cy, '#7cc0ff', 1.3, 7); arrow(ctx, cx - w * 0.44, cy, cx - w * 0.4, cy, '#7cc0ff', 1.3, 7);
+  ctx.fillStyle = '#4a64d8'; ctx.fillRect(cx - mw / 2, cy - mh / 2, mw / 2, mh);
+  ctx.fillStyle = '#e0444a'; ctx.fillRect(cx, cy - mh / 2, mw / 2, mh);
+  label(ctx, 'S', cx - mw / 4, cy, { size: 20, weight: '800' }); label(ctx, 'N', cx + mw / 4, cy, { size: 20, weight: '800' });
+  label(ctx, 'field lines go from N to S; closer lines = stronger field', x + w / 2, y + 10, { size: 12, color: MUTED, weight: '500' });
+}
+function projectile(ctx, x, y, w, h, t) {
+  const gx = x + 30, gy = y + h - 30, R = w - 70, H = h * 0.62, T = 3.2, p = (t % (T + 0.8)) / T;
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x + 10, gy); ctx.lineTo(x + w - 10, gy); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,210,63,0.5)'; ctx.setLineDash([4, 5]); ctx.beginPath();
+  for (let u = 0; u <= 1; u += 0.02) { const X = gx + u * R, Y = gy - 4 * H * u * (1 - u); u ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+  ctx.stroke(); ctx.setLineDash([]);
+  const u = Math.min(1, p), bx = gx + u * R, by = gy - 4 * H * u * (1 - u);
+  // velocity parts: horizontal stays, vertical shrinks then reverses
+  const vx = 46, vy = 4 * H * (1 - 2 * u) / R * vx;
+  arrow(ctx, bx, by, bx + vx, by, '#4aa3ff', 2, 8);
+  if (Math.abs(vy) > 4) arrow(ctx, bx, by, bx, by - vy, '#ff9f43', 2, 8);
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, 7); ctx.fill();
+  label(ctx, 'horizontal speed stays the same', x + w - 14, y + 16, { size: 12, color: '#7cc0ff', align: 'right' });
+  label(ctx, 'vertical speed: gravity slows it, then speeds it down', x + w - 14, y + 34, { size: 12, color: '#ffb877', align: 'right' });
+  label(ctx, 'max height', gx + R / 2, gy - H - 12, { size: 12, color: '#ffd23f' });
+  dimension(ctx, gx, gy + 14, gx + R, gy + 14, '');
+  label(ctx, 'range', gx + R / 2, gy + 24, { size: 12, color: '#ffd23f' });
+  label(ctx, 'path is a parabola', gx + R * 0.12, gy - H * 0.55, { size: 11, color: MUTED, align: 'right', weight: '500' });
+}
+
+// ---------- more earth and space ----------
+function earthLayers(ctx, x, y, w, h) {
+  const cx = x + w * 0.34, cy = y + h * 0.55, R = Math.min(w * 0.3, h * 0.48);
+  const L = [[1, '#5b8f4a', 'Crust', 'solid rock, 5–70 km'], [0.97, '#e07a3a', 'Mantle', 'hot, slowly flowing rock'], [0.55, '#f2b33a', 'Outer core', 'liquid iron and nickel'], [0.2, '#fff0b0', 'Inner core', 'solid iron, ~5,400 °C']];
+  // the planet, with a quarter cut away to show the inside
+  const og = ctx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, R * 0.1, cx, cy, R);
+  og.addColorStop(0, '#5fa8e6'); og.addColorStop(1, '#1f4f8a');
+  ctx.fillStyle = og; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip(); ctx.fillStyle = '#4f8a45';
+  for (const [u, v, a, b] of [[-0.45, -0.2, 0.3, 0.42], [-0.2, 0.45, 0.38, 0.22], [0.35, 0.4, 0.25, 0.3], [-0.65, 0.35, 0.18, 0.2]]) { ctx.beginPath(); ctx.ellipse(cx + u * R, cy + v * R, a * R, b * R, u * 2, 0, 7); ctx.fill(); }
+  ctx.restore();
+  L.forEach(([f, c], i) => {
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * f);
+    g.addColorStop(0, i === 3 ? '#fffbe0' : c); g.addColorStop(1, c);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R * f, -Math.PI / 2, 0); ctx.closePath(); ctx.fill();
+  });
+  L.forEach(([f, c, n, note], i) => {
+    const r = i === 0 ? R * 0.985 : (R * f + R * (L[i + 1] ? L[i + 1][0] : 0)) / 2, a = -Math.PI / 4;
+    const ax = cx + Math.cos(a) * r, ay = cy + Math.sin(a) * r, lx = x + w * 0.7, ly = y + h * 0.2 + i * h * 0.19;
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(lx - 8, ly); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, 7); ctx.fill();
+    label(ctx, n, lx, ly - 6, { align: 'left', color: c === '#fff0b0' ? '#fff0b0' : c });
+    label(ctx, note, lx, ly + 10, { align: 'left', size: 11, color: MUTED, weight: '500' });
+  });
+}
+function seasons(ctx, x, y, w, h, t) {
+  const cx = x + w / 2, cy = y + h * 0.52, rx = w * 0.38, ry = h * 0.3, er = Math.max(10, Math.min(w, h) * 0.05), tilt = 23.5 * Math.PI / 180;
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.stroke();
+  const sg = ctx.createRadialGradient(cx, cy, 2, cx, cy, er * 2.2); sg.addColorStop(0, '#fff6c8'); sg.addColorStop(0.5, '#ffcf4a'); sg.addColorStop(1, 'rgba(255,160,40,0)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(cx, cy, er * 2.2, 0, 7); ctx.fill();
+  label(ctx, 'Sun', cx, cy + er * 2.2 + 6, { size: 11, color: '#ffd23f' });
+  const pos = [[0, 'June', 'northern summer'], [Math.PI / 2, 'September', 'equinox'], [Math.PI, 'December', 'northern winter'], [Math.PI * 1.5, 'March', 'equinox']];
+  const cur = (t * 0.12) % (Math.PI * 2);
+  const drawEarth = (a, big) => {
+    const ex = cx - Math.cos(a) * rx, ey = cy + Math.sin(a) * ry, r = er * (big ? 1.2 : 1);
+    ctx.save(); ctx.translate(ex, ey);
+    // day side faces the Sun
+    const toSun = Math.atan2(cy - ey, cx - ex);
+    ctx.fillStyle = '#1d3555'; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
+    ctx.fillStyle = '#4aa3ff'; ctx.beginPath(); ctx.arc(0, 0, r, toSun - Math.PI / 2, toSun + Math.PI / 2); ctx.fill();
+    // the axis always tilts the same way (to the right here)
+    ctx.rotate(tilt); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -r * 1.6); ctx.lineTo(0, r * 1.6); ctx.stroke();
+    label(ctx, 'N', 0, -r * 1.6 - 7, { size: 10 });
+    ctx.restore();
+    return [ex, ey];
+  };
+  pos.forEach(([a, m, note]) => { const [ex, ey] = drawEarth(a, false); const below = Math.sin(a) > 0.5 ? 1 : Math.sin(a) < -0.5 ? -1 : 1; label(ctx, m, ex, ey + below * (er * 2.4 + 6), { size: 12 }); label(ctx, note, ex, ey + below * (er * 2.4 + 20), { size: 10, color: MUTED, weight: '500' }); });
+  const [mx, my] = drawEarth(cur, true);
+  ctx.strokeStyle = 'rgba(255,210,63,0.7)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(mx, my, er * 1.9, 0, 7); ctx.stroke();
+  label(ctx, 'Earth\'s axis is tilted 23.5°: the half leaning toward the Sun has summer', x + w / 2, y + 10, { size: 12 });
+}
+function rockCycle(ctx, x, y, w, h, t) {
+  const cx = x + w / 2, cy = y + h * 0.53, r = Math.min(w * 0.34, h * 0.38);
+  const nodes = [[-Math.PI / 2, 'Igneous rock', 'granite, basalt', '#e07a3a'], [Math.PI / 6, 'Sedimentary rock', 'sandstone, limestone', '#e0c58a'], [Math.PI * 5 / 6, 'Metamorphic rock', 'marble, slate', '#9fa8c9']];
+  const P = nodes.map(([a]) => [cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  const mid = [cx, cy];
+  const links = [[0, 1, 'weathering, erosion, deposition'], [1, 2, 'heat and pressure'], [2, 0, 'melting, cooling'], [1, 0, ''], [0, 2, '']];
+  links.forEach(([a, b, txt], i) => {
+    const [x0, y0] = P[a], [x1, y1] = P[b], k = i < 3 ? 0.62 : 0.5, off = i < 3 ? 1 : -1;
+    const mx = (x0 + x1) / 2 + (mid[0] - (x0 + x1) / 2) * (i < 3 ? -0.35 : 0.25), my = (y0 + y1) / 2 + (mid[1] - (y0 + y1) / 2) * (i < 3 ? -0.35 : 0.25);
+    ctx.strokeStyle = i < 3 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)'; ctx.lineWidth = i < 3 ? 2 : 1.3;
+    const sx = x0 + (mx - x0) * 0.25, sy = y0 + (my - y0) * 0.25, ex = x1 + (mx - x1) * 0.25, ey = y1 + (my - y1) * 0.25;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+    arrow(ctx, ex + (mx - ex) * 0.08, ey + (my - ey) * 0.08, ex, ey, ctx.strokeStyle, ctx.lineWidth, 9);
+    const p = (t * 0.25 + i * 0.2) % 1, q = 1 - p;
+    ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(q * q * sx + 2 * q * p * mx + p * p * ex, q * q * sy + 2 * q * p * my + p * p * ey, 2.5, 0, 7); ctx.fill();
+    if (txt) label(ctx, txt, mx + (mx - cx) * 0.18, my + (my - cy) * 0.18, { size: 11, color: '#cfd8df', weight: '500' });
+    void k; void off;
+  });
+  nodes.forEach(([, n, ex, c], i) => {
+    const [px, py] = P[i];
+    ctx.fillStyle = c + '33'; ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(px - 70, py - 22, 140, 44, 10); ctx.fill(); ctx.stroke();
+    label(ctx, n, px, py - 6, { size: 13, color: '#ffffff' }); label(ctx, ex, px, py + 10, { size: 10, color: MUTED, weight: '500' });
+  });
+  label(ctx, 'magma', cx, cy, { size: 12, color: '#ff9f43' });
+}
+
+// ---------- more biology ----------
+function mitosis(ctx, x, y, w, h, t) {
+  const st = [['Interphase', 'DNA copies itself'], ['Prophase', 'chromosomes condense'], ['Metaphase', 'line up in the middle'], ['Anaphase', 'pulled apart'], ['Telophase', 'two nuclei form'], ['Cytokinesis', 'two identical cells']];
+  const n = st.length, gw = (w - 10) / n, r = Math.min(gw * 0.42, h * 0.28), cy = y + h * 0.45;
+  const active = Math.floor((t * 0.5) % n);
+  st.forEach(([name, note], i) => {
+    const cx = x + 5 + gw * (i + 0.5);
+    ctx.globalAlpha = i === active ? 1 : 0.7;
+    ctx.fillStyle = 'rgba(246,190,170,0.9)'; ctx.strokeStyle = '#b8574a'; ctx.lineWidth = 1.5;
+    if (i === 5) { for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + s * r * 0.48, cy, r * 0.5, r * 0.62, 0, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#7c5cc4'; ctx.beginPath(); ctx.arc(cx + s * r * 0.48, cy, r * 0.2, 0, 7); ctx.fill(); ctx.fillStyle = 'rgba(246,190,170,0.9)'; } }
+    else {
+      ctx.beginPath(); if (i === 4) ctx.ellipse(cx, cy, r * 1.0, r * 0.7, 0, 0, 7); else ctx.ellipse(cx, cy, r * (i === 3 ? 0.95 : 0.8), r * 0.8, 0, 0, 7); ctx.fill(); ctx.stroke();
+      if (i === 4) { ctx.strokeStyle = '#b8574a'; ctx.beginPath(); ctx.moveTo(cx, cy - r * 0.7); ctx.lineTo(cx, cy - r * 0.45); ctx.moveTo(cx, cy + r * 0.7); ctx.lineTo(cx, cy + r * 0.45); ctx.stroke(); }
+      const chrom = (px, py, ang, col, s = 1) => { ctx.save(); ctx.translate(px, py); ctx.rotate(ang); ctx.strokeStyle = col; ctx.lineWidth = Math.max(2, r * 0.07) * s; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-r * 0.13, -r * 0.16); ctx.lineTo(r * 0.13, r * 0.16); ctx.moveTo(r * 0.13, -r * 0.16); ctx.lineTo(-r * 0.13, r * 0.16); ctx.stroke(); ctx.restore(); };
+      const cols = ['#4aa3ff', '#ff5a5f', '#3ddc97', '#ffd23f'];
+      if (i === 0) { ctx.fillStyle = 'rgba(124,92,196,0.85)'; ctx.beginPath(); ctx.arc(cx, cy, r * 0.42, 0, 7); ctx.fill(); ctx.strokeStyle = 'rgba(220,200,255,0.6)'; ctx.lineWidth = 1; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(cx + Math.sin(k * 2) * r * 0.15, cy + Math.cos(k * 3) * r * 0.12, r * 0.12, k, k + 3); ctx.stroke(); } }
+      if (i === 1) { ctx.strokeStyle = 'rgba(124,92,196,0.6)'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(cx, cy, r * 0.48, 0, 7); ctx.stroke(); ctx.setLineDash([]); cols.forEach((c, k) => chrom(cx + Math.cos(k * 1.6) * r * 0.25, cy + Math.sin(k * 1.6) * r * 0.22, k, c)); }
+      if (i === 2) { ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(cx - r * 0.75, cy); ctx.lineTo(cx, cy + k * r * 0.12); ctx.lineTo(cx + r * 0.75, cy); ctx.stroke(); } cols.forEach((c, k) => chrom(cx, cy - r * 0.42 + k * r * 0.28, 0.8, c)); }
+      if (i === 3 || i === 4) { const d = i === 3 ? 0.42 : 0.58; cols.forEach((c, k) => { for (const s of [-1, 1]) { ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, r * 0.07); ctx.beginPath(); ctx.moveTo(cx + s * r * d, cy - r * 0.36 + k * r * 0.24); ctx.lineTo(cx + s * r * (d - 0.14), cy - r * 0.36 + k * r * 0.24 + r * 0.06); ctx.stroke(); } }); if (i === 4) for (const s of [-1, 1]) { ctx.strokeStyle = 'rgba(124,92,196,0.7)'; ctx.beginPath(); ctx.arc(cx + s * r * 0.52, cy, r * 0.4, 0, 7); ctx.stroke(); } }
+    }
+    ctx.globalAlpha = 1;
+    label(ctx, name, cx, cy + r + 16, { size: 12, color: i === active ? '#ffd23f' : '#ffffff' });
+    label(ctx, note, cx, cy + r + 31 + (i % 2) * 13, { size: 10, color: MUTED, weight: '500' });
+  });
+  label(ctx, 'one cell divides into two identical cells (growth and repair)', x + w / 2, y + 10, { size: 12 });
+}
+function neuron(ctx, x, y, w, h, t) {
+  const cy = y + h * 0.5, sx = x + w * 0.18, ax0 = sx + 34, ax1 = x + w * 0.82;
+  // dendrites
+  ctx.strokeStyle = '#c08bff'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+  for (let k = 0; k < 7; k++) { const a = Math.PI * 0.55 + (k / 6) * Math.PI * 0.9; const x1 = sx + Math.cos(a) * 60, y1 = cy + Math.sin(a) * 60; ctx.beginPath(); ctx.moveTo(sx, cy); ctx.quadraticCurveTo((sx + x1) / 2 + 6, (cy + y1) / 2 - 6, x1, y1); ctx.stroke(); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 + Math.cos(a + 0.5) * 18, y1 + Math.sin(a + 0.5) * 18); ctx.moveTo(x1, y1); ctx.lineTo(x1 + Math.cos(a - 0.5) * 18, y1 + Math.sin(a - 0.5) * 18); ctx.stroke(); ctx.lineWidth = 3; }
+  // cell body and nucleus
+  ctx.fillStyle = '#b48be8'; ctx.beginPath(); ctx.arc(sx, cy, 30, 0, 7); ctx.fill();
+  ctx.fillStyle = '#6a42b8'; ctx.beginPath(); ctx.arc(sx, cy, 11, 0, 7); ctx.fill();
+  // axon with myelin sheath
+  ctx.strokeStyle = '#c08bff'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(ax0, cy); ctx.lineTo(ax1, cy); ctx.stroke();
+  const seg = (ax1 - ax0 - 20) / 5;
+  for (let k = 0; k < 5; k++) { ctx.fillStyle = '#f3e6c2'; ctx.beginPath(); ctx.roundRect(ax0 + 12 + k * seg, cy - 9, seg - 10, 18, 9); ctx.fill(); }
+  // axon terminals
+  ctx.lineWidth = 2;
+  for (let k = -2; k <= 2; k++) { const ex = ax1 + 40, ey = cy + k * 18; ctx.beginPath(); ctx.moveTo(ax1, cy); ctx.quadraticCurveTo(ax1 + 20, cy, ex, ey); ctx.stroke(); ctx.fillStyle = '#c08bff'; ctx.beginPath(); ctx.arc(ex + 4, ey, 5, 0, 7); ctx.fill(); }
+  // the signal: a pulse jumping between the gaps
+  const p = (t * 0.45) % 1, px = ax0 + p * (ax1 - ax0);
+  const g = ctx.createRadialGradient(px, cy, 1, px, cy, 16); g.addColorStop(0, 'rgba(255,240,140,1)'); g.addColorStop(1, 'rgba(255,210,63,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, cy, 16, 0, 7); ctx.fill();
+  const tag = (tx, ty, lx, ly, n, note) => { ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(lx, ly + (ly < ty ? 10 : -14)); ctx.stroke(); label(ctx, n, lx, ly, { size: 12 }); label(ctx, note, lx, ly + 14, { size: 10, color: MUTED, weight: '500' }); };
+  tag(sx - 50, cy - 40, x + w * 0.1, y + 18, 'Dendrites', 'receive signals');
+  tag(sx, cy + 30, sx + 20, y + h - 34, 'Cell body', 'with the nucleus');
+  tag(ax0 + 12 + seg * 1.5, cy - 9, ax0 + seg * 1.5, y + 18, 'Myelin sheath', 'speeds up the signal');
+  tag(ax0 + 12 + seg * 3, cy + 6, ax0 + seg * 3.2, y + h - 34, 'Axon', 'carries the impulse');
+  tag(ax1 + 44, cy + 36, x + w - 50, y + h - 34, 'Axon terminals', 'pass it on (synapse)');
+  arrow(ctx, x + w * 0.4, y + h * 0.3, x + w * 0.6, y + h * 0.3, '#ffd23f', 1.6, 8);
+  label(ctx, 'signal direction', x + w * 0.5, y + h * 0.3 - 12, { size: 11, color: '#ffd23f', weight: '500' });
+}
+
+// ---------- chemistry and maths ----------
+function phScale(ctx, x, y, w, h, t) {
+  const cols = ['#e3262a', '#ed4a26', '#f37a22', '#f7a51e', '#f8cf1c', '#cfdc22', '#8ccb2e', '#3ba845', '#2aa38c', '#2a8fc4', '#2f6cc0', '#3b4fb0', '#4b3a9e', '#5a2e8e', '#4b1f73'];
+  const bw = (w - 20) / 15, by = y + h * 0.4, bh = h * 0.18;
+  const items = [[0, 'battery acid'], [2, 'lemon juice'], [3, 'vinegar'], [5, 'coffee'], [7, 'pure water'], [8, 'sea water'], [9, 'baking soda'], [11, 'ammonia'], [13, 'bleach'], [14, 'drain cleaner']];
+  cols.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(x + 10 + i * bw, by, bw - 1, bh); label(ctx, String(i), x + 10 + i * bw + bw / 2, by + bh / 2, { size: 13, color: i > 5 && i < 9 ? '#12161c' : '#ffffff' }); });
+  items.forEach(([v, n], i) => { const px = x + 10 + v * bw + bw / 2, up = i % 2 === 0, ly = up ? by - 16 - (i % 4 === 0 ? 0 : 16) : by + bh + 14 + (i % 4 === 1 ? 0 : 16); ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, up ? by : by + bh); ctx.lineTo(px, ly + (up ? 6 : -6)); ctx.stroke(); label(ctx, n, px, ly, { size: 11, color: '#dbe3ea', weight: '500' }); });
+  label(ctx, 'ACID', x + 12, y + h - 18, { size: 14, color: '#ff6b5f', align: 'left', weight: '800' });
+  label(ctx, 'NEUTRAL', x + 10 + 7.5 * bw, y + h - 18, { size: 14, color: '#6ee7b0', weight: '800' });
+  label(ctx, 'ALKALI', x + w - 12, y + h - 18, { size: 14, color: '#8f8cff', align: 'right', weight: '800' });
+  const m = 7 + Math.sin(t * 0.4) * 6.5, mx = x + 10 + m * bw + bw / 2;
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(mx, by - 2); ctx.lineTo(mx - 6, by - 10); ctx.lineTo(mx + 6, by - 10); ctx.fill();
+  label(ctx, 'each step is 10× more acidic or alkaline', x + w / 2, y + 10, { size: 12, color: MUTED, weight: '500' });
+}
+function pythagoras(ctx, x, y, w, h) {
+  const s = Math.min(w / 10.5, (h - 40) / 11.4), ox = x + w / 2 - 2 * s, oy = y + 24 + (h - 40) / 2 + 1.5 * s;
+  const A = [ox, oy], B = [ox + 4 * s, oy], C = [ox, oy - 3 * s];
+  const sq = (p, q, col, n) => { const dx = q[0] - p[0], dy = q[1] - p[1]; const pts = [p, q, [q[0] + dy, q[1] - dx], [p[0] + dy, p[1] - dx]]; ctx.fillStyle = col + '40'; ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); pts.forEach((v, i) => (i ? ctx.lineTo(...v) : ctx.moveTo(...v))); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.strokeStyle = col + '55'; ctx.lineWidth = 0.8; const L = Math.round(Math.hypot(dx, dy) / s); for (let i = 1; i < L; i++) { ctx.beginPath(); ctx.moveTo(p[0] + dx * i / L, p[1] + dy * i / L); ctx.lineTo(p[0] + dx * i / L + dy, p[1] + dy * i / L - dx); ctx.stroke(); ctx.beginPath(); ctx.moveTo(p[0] + dy * i / L, p[1] - dx * i / L); ctx.lineTo(q[0] + dy * i / L, q[1] - dx * i / L); ctx.stroke(); } const c = [(p[0] + q[0] + dy) / 2, (p[1] + q[1] - dx) / 2]; label(ctx, n, c[0], c[1], { size: 15, color: col }); };
+  sq(B, A, '#4aa3ff', 'a² = 16');
+  sq(A, C, '#3ddc97', 'b² = 9');
+  sq(C, B, '#ffd23f', 'c² = 25');
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(...A); ctx.lineTo(...B); ctx.lineTo(...C); ctx.closePath(); ctx.stroke();
+  ctx.lineWidth = 1.2; ctx.strokeRect(ox, oy - 12, 12, 12);
+  label(ctx, 'a = 4', ox + 2 * s, oy + 14, { size: 13 }); label(ctx, 'b = 3', ox + 8, oy - 1.5 * s, { size: 13, align: 'left' }); label(ctx, 'c = 5', ox + 2 * s + 4, oy - 1.5 * s + 18, { size: 13 });
+  label(ctx, 'a² + b² = c²   →   16 + 9 = 25', x + w / 2, y + 12, { size: 15 });
+  label(ctx, 'the two smaller squares fill the biggest one exactly', x + w / 2, y + h - 8, { size: 11, color: MUTED, weight: '500' });
+}
+function unitCircle(ctx, x, y, w, h, t) {
+  const cx = x + w * 0.3, cy = y + h * 0.52, R = Math.min(w * 0.24, h * 0.4), a = t * 0.5;
+  ctx.strokeStyle = 'rgba(255,255,255,0.3)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - R - 14, cy); ctx.lineTo(cx + R + 14, cy); ctx.moveTo(cx, cy - R - 14); ctx.lineTo(cx, cy + R + 14); ctx.stroke();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+  const px = cx + Math.cos(a) * R, py = cy - Math.sin(a) * R;
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py); ctx.stroke();
+  ctx.strokeStyle = '#4aa3ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, cy); ctx.stroke();
+  ctx.strokeStyle = '#ff5a5f'; ctx.beginPath(); ctx.moveTo(px, cy); ctx.lineTo(px, py); ctx.stroke();
+  ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R * 0.2, 0, -(a % (Math.PI * 2)), true); ctx.stroke();
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill();
+  label(ctx, 'θ', cx + R * 0.28, cy - 10, { size: 13, color: '#ffd23f' });
+  label(ctx, `cos θ = ${Math.cos(a).toFixed(2)}`, cx, cy + R + 30, { size: 13, color: '#7cc0ff' });
+  label(ctx, `sin θ = ${Math.sin(a).toFixed(2)}`, cx, cy + R + 48, { size: 13, color: '#ff8a8d' });
+  label(ctx, 'radius 1', cx - R * 0.6, cy - R * 0.85, { size: 11, color: MUTED, weight: '500' });
+  // the sine wave traced out to the right
+  const gx = x + w * 0.58, gw = w * 0.38, per = Math.PI * 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(gx, cy); ctx.lineTo(gx + gw, cy); ctx.stroke();
+  ctx.strokeStyle = '#ff5a5f'; ctx.lineWidth = 2; ctx.beginPath();
+  const am = a % per;
+  for (let u = 0; u <= am; u += 0.03) { const X = gx + (u / per) * gw, Y = cy - Math.sin(u) * R; u ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }
+  ctx.stroke();
+  const tx = gx + (am / per) * gw, ty = cy - Math.sin(am) * R;
+  ctx.strokeStyle = 'rgba(255,90,95,0.4)'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]);
+  label(ctx, 'y = sin θ', gx + gw, cy - R - 6, { size: 12, color: '#ff8a8d', align: 'right' });
+  label(ctx, '0', gx, cy + 12, { size: 10, color: MUTED }); label(ctx, '2π', gx + gw, cy + 12, { size: 10, color: MUTED });
+}
+
 // ---------- the list ----------
 // [id, title, words that call it up, drawer]
 export const DIAGRAMS = [
@@ -428,6 +674,17 @@ export const DIAGRAMS = [
   ['star', 'Life cycle of a star', /\b(life\s*cycle\s+of\s+(a\s+)?stars?|stellar\s+evolution|red\s+giant|white\s+dwarf|supernova|neutron\s+star|black\s+holes?)\b|恒星演化/i, starLife],
   ['universe', 'Timeline of the universe', /\b(big\s+bang|history\s+of\s+the\s+universe|timeline\s+of\s+the\s+universe|universe'?s?\s+timeline|age\s+of\s+the\s+universe|origin\s+of\s+the\s+universe|cosmic\s+(history|calendar))\b|宇宙大爆炸|宇宙的历史/i, universeTimeline],
   ['scale', 'Micro to macro', /\b(micro\s*(to|→|->)\s*macro|scale\s+of\s+the\s+universe|powers\s+of\s+(ten|10)|from\s+atoms?\s+to\s+(galaxies|the\s+universe)|sizes?\s+of\s+things|orders?\s+of\s+magnitude)\b|从微观到宏观|宇宙的尺度/i, microMacro],
+  ['em', 'The electromagnetic spectrum', /\b(electromagnetic\s+(spectrum|waves?|radiation)|em\s+spectrum|x-?rays?|gamma\s+rays?|ultraviolet|infra-?red|microwaves?|radio\s+waves?)\b|电磁波谱/i, emSpectrum],
+  ['magnet', 'Magnetic field of a bar magnet', /\b(magnetic\s+fields?|bar\s+magnets?|magnetism|magnets?)\b|磁场|磁铁/i, magnet],
+  ['projectile', 'Projectile motion', /\b(projectiles?(\s+motion)?|trajector(y|ies)|thrown\s+ball)\b|抛体运动|平抛/i, projectile],
+  ['layers', 'Layers of the Earth', /\b(layers\s+of\s+the\s+earth|earth'?s\s+(layers|structure|interior)|inner\s+core|outer\s+core|the\s+mantle|the\s+crust)\b|地球的结构|地壳|地幔/i, earthLayers],
+  ['seasons', 'Why we have seasons', /\b(seasons|axial\s+tilt|earth'?s\s+tilt|solstices?|equinox(es)?)\b|四季|季节/i, seasons],
+  ['rocks', 'The rock cycle', /\b(rock\s+cycle|igneous|sedimentary|metamorphic)\b|岩石循环/i, rockCycle],
+  ['mitosis', 'Mitosis: cell division', /\b(mitosis|cell\s+division|cell\s+cycle|prophase|metaphase|anaphase|telophase)\b|有丝分裂/i, mitosis],
+  ['neuron', 'A neuron (nerve cell)', /\b(neurons?|nerve\s+cells?|nervous\s+system|axons?|synapses?|dendrites?)\b|神经元|神经细胞/i, neuron],
+  ['ph', 'The pH scale', /\b(ph\s+scale|acids?\s+and\s+(bases|alkalis)|^\s*ph\s*$|ph\s+of|acidic\s+or\s+alkaline)\b|酸碱度/i, phScale],
+  ['pythag', 'Pythagoras\' theorem', /\b(pythagoras|pythagorean)\b|勾股定理/i, pythagoras],
+  ['unit', 'The unit circle', /\b(unit\s+circle|trig(onometry)?\s+circle|sin\s+and\s+cos|sine\s+and\s+cosine)\b|单位圆/i, unitCircle],
   ['dna', 'DNA double helix', /\b(dna|double\s+helix|base\s+pairs?|nucleotides?)\b|脱氧核糖核酸/i, dna],
   ['heart', 'The human heart', /\b(human\s+heart|the\s+heart|heart\s+(diagram|chambers)|circulatory\s+system|blood\s+flow|double\s+circulation|atrium|ventricles?|^\s*heart\s*$)|心脏|血液循环/i, heart],
   ['photo', 'Photosynthesis', /\b(photosynthesis|chlorophyll)\b|光合作用/i, photosynthesis],
@@ -438,6 +695,7 @@ export const SCIENCE_WORDS = DIAGRAMS.map((d) => d[2]);
 
 export function findDiagram(line) {
   const s = String(line);
+  if (/pythagor|勾股/i.test(s)) return 'pythag'; // "Pythagoras: a² + b² = c²" is the theorem, not a graph
   if (/[=<>]/.test(s) && !/→|->/.test(s)) return null; // equations belong to the graph / balance
   const d = DIAGRAMS.find((x) => x[2].test(s));
   return d ? d[0] : null;

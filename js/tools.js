@@ -92,6 +92,9 @@ export function toolkit() {
       L('Wave', 'transverse wave', '波'), L('Pendulum', 'pendulum', '单摆'), L('Forces', 'free body diagram', '受力分析'), L('Lens', 'refraction through a lens', '折射'),
       L('States of matter', 'states of matter', '物态'), L('Solar system', 'solar system', '太阳系'), L('Moon phases', 'phases of the moon', '月相'),
       L('Life of a star', 'life cycle of a star', '恒星演化'), L('Universe timeline', 'timeline of the universe', '宇宙历史'), L('Micro to macro', 'micro to macro', '尺度'),
+      L('Mitosis', 'mitosis', '有丝分裂'), L('Neuron', 'neuron', '神经元'), L('EM spectrum', 'electromagnetic spectrum', '电磁波谱'), L('Magnetic field', 'bar magnet', '磁场'),
+      L('Projectile', 'projectile motion', '抛体'), L('Earth layers', 'layers of the earth', '地球结构'), L('Seasons', 'seasons', '四季'), L('Rock cycle', 'rock cycle', '岩石循环'),
+      L('pH scale', 'pH scale', '酸碱度'), L('Pythagoras', 'Pythagoras', '勾股定理'), L('Unit circle', 'unit circle', '单位圆'),
     ] },
     { id: 'chem', icon: '⚗️', label: 'Chemistry', zh: '化学', items: [
       L('Water', 'H2O', '水'), L('Carbon dioxide', 'CO2', '二氧化碳'), L('Methane', 'CH4', '甲烷'), L('Ammonia', 'NH3', '氨'),

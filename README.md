@@ -18,11 +18,11 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 | 🖥 **Two boards** | Notes, Single, Dual (two independent boards side by side) or Sync (both screens show the same board). |
 | ⚖ **Move the math** | Type `2x + 3 = 7` and a balance scale shows it. Drag terms across the `=` to solve step by step; steps you type yourself are checked. |
 | 🍕 **Fractions** | Type `1/4`, `2÷8` or `=.25`: a pizza, chocolate bar, clock, hundred grid, number line, everything equal to it (2/8, 25%, 15 min, 25¢) and a 3D cake cut at that amount. Each line gets a bar; equal amounts line up. |
-| 🔬 **Science diagrams** | Write a topic (cell, DNA, heart, photosynthesis, food chain, wave, pendulum, forces, lens, states of matter, water cycle, solar system, moon phases, life of a star, timeline of the universe, micro to macro) and a labelled, moving diagram appears. A drawn cell (outline with a nucleus) is read too. History gets picture cards, map pins and a timeline. |
+| 🔬 **Science diagrams** | Write a topic (cell, mitosis, neuron, DNA, heart, photosynthesis, food chain, wave, EM spectrum, magnet, pendulum, projectile, forces, lens, states of matter, pH scale, Pythagoras, unit circle, Earth's layers, rock cycle, water cycle, seasons, solar system, moon phases, life of a star, timeline of the universe, micro to macro) and a labelled, moving diagram appears. A drawn cell (outline with a nucleus) is read too. History gets picture cards, map pins and a timeline. |
 | ⚗ **Chemistry** | Reactions are tidied, checked and balanced, with atoms regrouping on the left; molecules spin in 3D; elements are drawn shell by shell. |
 | ⚛ **Quantum** | Particle in a box, oscillator, orbitals and more as live simulations. |
 | 🐾 **Living drawings** | Draw shapes joined by arrows and dots flow along them (cycles, food chains, flowcharts); circuits light up; number lines act out their hops. A sum with its answer gets a ✓ or the right answer. |
-| ◉ **Tool orb** | A ring of 11 kinds of tools (139 in all) with search. Pin tools with ☆; pinned and most-used ones gather under ★ Mine. |
+| ◉ **Tool orb** | A ring of 11 kinds of tools (150 in all) with search. Pin tools with ☆; pinned and most-used ones gather under ★ Mine. |
 | ⏳ **Answers when you pause** | The playground shows *Loading…* while you write and answers once the notes have been quiet for a few seconds (adjustable in Settings). |
 | 📷 **Read a picture** | 📷 in the top bar, or drop / paste an image: the text in it is read on the device (no upload) and added to your notes line by line, so the playground acts on it like typed notes. |
 | 🖨 **Print** | 🖨 in the top bar prints every page of the board on white paper (or saves it as a PDF). |
