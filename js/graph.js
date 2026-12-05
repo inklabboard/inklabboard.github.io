@@ -176,6 +176,10 @@ export function drawGraph(ctx, g, sx, sy, sw, sh, zoom, hover) {
         if (pen) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
         pen = true;
       }
+      // label near the top, just left of the line
+      env.y = fromY(sy + 30);
+      const lx = eq.fn(env);
+      if (Number.isFinite(lx) && toX(lx) > sx + 40 && toX(lx) < sx + sw) labels.push({ c, eq, X: toX(lx) - 6, Y: sy + 30 });
     } else if (eq.kind === 'ineq') {
       // shade where the inequality holds (sweeps in like the curves), boundary dashed when strict
       const cell = 5, reach = sx + sw * prog;

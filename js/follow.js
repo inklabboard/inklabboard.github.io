@@ -272,7 +272,9 @@ export class Follower {
       if (this._step) { link.stepOf = { id: chain.id, eq: chain.eq }; chain.eq = lin.P.text.slice(lin.P.off).trim(); link.color = '#ffd23f'; }
       return chain;
     }
-    if (lin && !(trivial && graphing)) {
+    // "x = 2" / "y = 5" are already answers: a line on the graph (and their meeting point), not a balance
+    const given = trivial && /^[xy]$/.test(lin.v);
+    if (lin && !given && !(trivial && graphing)) {
       const o = { type: 'balance', id: uid(), eq: lin.P.text.slice(lin.P.off).trim(), x: 0, y: 0, w: 520, h: 340, _born: performance.now() };
       P.objects.push(o);
       link.solids.push(o.id);
@@ -305,6 +307,24 @@ export class Follower {
         link.curves.push({ g: g.id, c: c.id });
         link.color = link.color || c.color;
         made = g;
+        // a given x and a given y meet at a point: x = 2 and y = 5 → (2, 5)
+        const cst = (s) => { const m = /^\s*([xy])\s*=\s*(-?\d+(?:\.\d+)?)\s*$/.exec(s); return m && { v: m[1], n: +m[2] }; };
+        const me = cst(c.src);
+        const other = me && [...g.curves].reverse().find((k) => k !== c && cst(k.src) && cst(k.src).v !== me.v);
+        if (other) {
+          const o = cst(other.src);
+          const px = me.v === 'x' ? me.n : o.n, py = me.v === 'y' ? me.n : o.n;
+          g.points = g.points || [];
+          const id = uid();
+          g.points.push({ id, x: px, y: py, label: '', color: c.color, _born: performance.now() });
+          link.points = link.points || [];
+          link.points.push({ g: g.id, p: id });
+          // keep the point in view when it sits far out
+          if (Math.abs(px) > 6 || Math.abs(py) > 4.5) {
+            const span = Math.max(14, Math.abs(px) * 2 + 4, (Math.abs(py) * 2 + 4) / 0.8);
+            g.view = { ...g.view, cx: px / 2, cy: py / 2, ppu: (g.w || 600) / span };
+          }
+        }
       }
     }
     // 1b. plotted points: "A(2, 3)", "point (-1, 4)", "B (0,-2)"
