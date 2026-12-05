@@ -670,12 +670,16 @@ export const ERAS = [
   ['han', 'Han dynasty', -206, 220, /\b(han\s+dynasty)\b|汉朝/i, 3, '#ffd23f'],
   ['tang', 'Tang dynasty', 618, 907, /\b(tang\s+dynasty)\b|唐朝/i, 3, '#ffb84a'],
   ['middle', 'Middle Ages', 500, 1500, /\b(middle\s+ages|medieval|feudal(ism)?|vikings?|crusades?)\b|中世纪/i, 0, '#a5b4c8'],
+  ['islamic', 'Islamic Golden Age', 750, 1258, /\b(islamic\s+golden\s+age|abbasids?|house\s+of\s+wisdom|abbasid\s+caliphate)\b|伊斯兰黄金时代/i, 1, '#2fc4a8'],
+  ['mongol', 'Mongol Empire', 1206, 1368, /\b(mongol\s+empire|mongols|genghis\s+khan|kublai\s+khan)\b|蒙古帝国|成吉思汗/i, 2, '#d98c5f'],
   ['ming', 'Ming dynasty', 1368, 1644, /\b(ming\s+dynasty)\b|明朝/i, 3, '#ff9f43'],
   ['renaissance', 'Renaissance', 1400, 1600, /\b(renaissance|da\s+vinci|michelangelo)\b|文艺复兴/i, 1, '#c08bff'],
   ['explore', 'Age of Exploration', 1450, 1650, /\b(age\s+of\s+(exploration|discovery)|columbus|magellan|explorers)\b|大航海时代/i, 2, '#3ddc97'],
   ['industrial', 'Industrial Revolution', 1760, 1840, /\b(industrial\s+revolution|steam\s+engines?|factories\s+and)\b|工业革命/i, 0, '#cfd8df'],
   ['amrev', 'American Revolution', 1765, 1783, /\b(american\s+revolution|revolutionary\s+war|declaration\s+of\s+independence|1776)\b|美国独立战争/i, 1, '#4aa3ff'],
   ['frrev', 'French Revolution', 1789, 1799, /\b(french\s+revolution|bastille|robespierre)\b|法国大革命/i, 2, '#5f8fff'],
+  ['civil', 'American Civil War', 1861, 1865, /\b(american\s+civil\s+war|the\s+civil\s+war|abraham\s+lincoln|emancipation\s+proclamation)\b|南北战争/i, 1, '#6f8cff'],
+  ['decolon', 'Decolonisation', 1945, 1975, /\b(decoloni[sz]ation|indian\s+independence|independence\s+movements?|end\s+of\s+empire|gandhi)\b|印度独立|去殖民化/i, 1, '#e8a0d0'],
   ['ww1', 'World War I', 1914, 1918, /\b(world\s+war\s+(i|1|one)\b|ww\s?(1|i)\b|first\s+world\s+war|great\s+war)|第一次世界大战|一战/i, 1, '#ff5a5f'],
   ['ww2', 'World War II', 1939, 1945, /\b(world\s+war\s+(ii|2|two)\b|ww\s?(2|ii)\b|second\s+world\s+war)|第二次世界大战|二战/i, 2, '#e0444a'],
   ['cold', 'Cold War', 1947, 1991, /\b(cold\s+war|iron\s+curtain|berlin\s+wall)\b|冷战/i, 0, '#8fa0b3'],
@@ -715,6 +719,7 @@ function history(ctx, x, y, w, h, t, o) {
     lastR = px + tw / 2; ctx.font = FONT(10, '500');
   }
   label(ctx, 'squeezed: ancient times', histX(-1600, x0, aw), ay + 30, { size: 10, color: 'rgba(159,176,189,0.7)', weight: '500' });
+  const tags = [];
   ERAS.forEach(([id, name, a, b, , lane, c]) => {
     const px0 = histX(a, x0, aw), px1 = Math.max(px0 + 4, histX(b, x0, aw)), ly = ay - 14 - (lane + 1) * laneH;
     const on = lit.has(id), pulse = on ? 0.75 + 0.25 * Math.sin(t * 3) : 1;
@@ -725,9 +730,16 @@ function history(ctx, x, y, w, h, t, o) {
     ctx.font = FONT(on ? 12 : 10, on ? '800' : '600');
     const tw = ctx.measureText(name).width;
     if (tw < px1 - px0 - 6) label(ctx, name, (px0 + px1) / 2, ly + (laneH - 6) / 2, { size: on ? 12 : 10, color: on ? '#0d1117' : c, weight: on ? '800' : '700' });
-    else if (on) label(ctx, name, px1 + 4, ly + (laneH - 6) / 2, { size: on ? 12 : 10, color: on ? '#ffffff' : c, align: 'left', weight: on ? '800' : '600' });
+    else if (on) tags.push([name, c, px0, px1, ly + (laneH - 6) / 2, tw]);
     ctx.globalAlpha = 1;
   });
+  // names that do not fit their box go beside it, on a dark tag over the neighbours (flipped left near the edge)
+  for (const [name, c, px0, px1, my, tw] of tags) {
+    const lx = px1 + 6 + tw + 8 > x + w ? px0 - 6 - tw : px1 + 6;
+    ctx.fillStyle = 'rgba(12,17,22,0.92)'; ctx.strokeStyle = c; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(lx - 4, my - 9, tw + 8, 18, 4); ctx.fill(); ctx.stroke();
+    label(ctx, name, lx, my, { size: 12, color: '#ffffff', align: 'left', weight: '800' });
+  }
   // years from the notes: pins on the line
   marks.years.forEach((yr, i) => {
     const px = histX(yr, x0, aw), py = ay;
