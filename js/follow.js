@@ -8,6 +8,7 @@ import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid, anim } from './util.js';
 import { findFractions, newFractionPanel, focusOf } from './fraction.js';
 import { findCell, newCellPanel } from './cell.js';
+import { findDiagram, newDiagramPanel, SCIENCE_WORDS } from './science.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
 import { findChem, newChem } from './chem.js';
@@ -58,7 +59,7 @@ const SPLIT_WORD = /\bsplit\b|cut\s+(it\s+)?(in\s+)?(half|two|apart)|separate|�
 const SPIN_WORD = /\bspin|rotat|turn\s+it|旋转/i;
 const INFO_WORD = /volume|surface\s+area|euler|vertices|edges|faces|体积|表面积|顶点|棱|面数/i;
 // lines the follower turns into graphs / solids are not looked up as picture topics
-export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) => x[0]), SECTION_WORD, NET_WORD, SPLIT_WORD, SPIN_WORD, INFO_WORD];
+export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) => x[0]), SECTION_WORD, NET_WORD, SPLIT_WORD, SPIN_WORD, INFO_WORD, ...SCIENCE_WORDS, /(plant|animal)\s+cells?|^\s*cells?\s*$/i];
 
 const LINK_COLORS = ['#3ddc97', '#4aa3ff', '#ffd23f', '#ff9f43', '#c08bff', '#ff7ac6'];
 
@@ -224,6 +225,16 @@ export class Follower {
   followLine(line, link) {
     const P = this.P;
     let made = null;
+    // a science topic ("pendulum", "DNA", "water cycle") → a labelled moving diagram
+    const sd = findDiagram(line);
+    if (sd) {
+      const o = newDiagramPanel(uid, sd);
+      P.objects.push(o);
+      link.solids.push(o.id);
+      link.color = link.color || '#7cc0ff';
+      anim.kick(900);
+      return o;
+    }
     // 0. quantum physics: a live simulation instead of a plain graph
     const q = findQuantum(line);
     if (q && q.kind) {
@@ -475,7 +486,7 @@ export class Follower {
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
     // newest of each panel kind is shown; older ones wait off to the side
-    const PANEL_TYPES = ['graph', 'balance', 'fraction', 'quantum', 'chem', 'cell'];
+    const PANEL_TYPES = ['graph', 'balance', 'fraction', 'quantum', 'chem', 'cell', 'sci'];
     // (two quantum panels may stay up together: lessons compare them — box vs oscillator)
     const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' || t === 'chem' ? -2 : -1))
       .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
@@ -516,6 +527,7 @@ export class Follower {
         else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
         else if (o.type === 'chem') { w = Math.min(c.w, 680); h = Math.min(c.h, Math.max(320, w * 0.68)); }
         else if (o.type === 'fraction') { w = Math.min(c.w, 660); h = c.h; }
+        else if (o.type === 'sci') { w = Math.min(c.w, 760); h = Math.min(c.h, Math.max(320, w * 0.62)); }
         else if (o.type === 'cell') { w = Math.min(c.w, 780); h = Math.min(c.h, Math.max(340, w * 0.66)); }
         else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
         Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });

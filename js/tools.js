@@ -86,6 +86,13 @@ export function toolkit() {
       D('Triangle', 'triangle', '三角形'), D('Pentagon', 'pentagon', '五边形'), D('Hexagon', 'hexagon', '六边形'),
       D('Line', 'line', '线'), D('Arrow', 'arrow', '箭头'),
     ] },
+    { id: 'science', icon: '🔬', label: 'Science', zh: '科学', items: [
+      L('Animal cell', 'animal cell', '动物细胞'), L('Plant cell', 'plant cell', '植物细胞'), L('DNA', 'DNA double helix', 'DNA'), L('Heart', 'the human heart', '心脏'),
+      L('Photosynthesis', 'photosynthesis', '光合作用'), L('Food chain', 'food chain', '食物链'), L('Water cycle', 'water cycle', '水循环'),
+      L('Wave', 'transverse wave', '波'), L('Pendulum', 'pendulum', '单摆'), L('Forces', 'free body diagram', '受力分析'), L('Lens', 'refraction through a lens', '折射'),
+      L('States of matter', 'states of matter', '物态'), L('Solar system', 'solar system', '太阳系'), L('Moon phases', 'phases of the moon', '月相'),
+      L('Life of a star', 'life cycle of a star', '恒星演化'), L('Universe timeline', 'timeline of the universe', '宇宙历史'), L('Micro to macro', 'micro to macro', '尺度'),
+    ] },
     { id: 'chem', icon: '⚗️', label: 'Chemistry', zh: '化学', items: [
       L('Water', 'H2O', '水'), L('Carbon dioxide', 'CO2', '二氧化碳'), L('Methane', 'CH4', '甲烷'), L('Ammonia', 'NH3', '氨'),
       L('Ozone', 'O3', '臭氧'), L('Glucose', 'C6H12O6', '葡萄糖'), L('Ethanol', 'C2H5OH', '乙醇'), L('Salt', 'NaCl', '盐'), L('Sulfuric acid', 'H2SO4', '硫酸'),

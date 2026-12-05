@@ -8,6 +8,7 @@ import { snapShape, recognizeSolid } from './shapes.js';
 import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { recognizeCircuit } from './circuit.js';
 import { recognizeCell, drawCell, newCellPanel } from './cell.js';
+import { drawDiagram } from './science.js';
 import { recognizeNumberLine } from './numberline.js';
 import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
 import { readWords, LEX } from './handwriting.js';
@@ -456,7 +457,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem' || o.type === 'cell') || (L && L.active()) || (T && T.active())) this.dirty();
+    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem' || o.type === 'cell' || o.type === 'sci') || (L && L.active()) || (T && T.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -485,6 +486,7 @@ export class Board {
       case 'solid': return this.drawSolidObj(o);
       case 'text': return this.drawText(o);
       case 'tag': return this.drawTag(o);
+      case 'sci': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawDiagram(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'cell': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawCell(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'fraction': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawFractions(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'balance': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawBalance(this.ctx, o, x, y, w, h, performance.now()); return; }
@@ -738,7 +740,7 @@ export class Board {
         const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
         return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
       }
-      case 'graph': case 'quantum': case 'chem': case 'balance': case 'fraction': case 'cell': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'graph': case 'quantum': case 'chem': case 'balance': case 'fraction': case 'cell': case 'sci': return box(o.x, o.y, o.x + o.w, o.y + o.h);
       case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
       case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
       case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }
