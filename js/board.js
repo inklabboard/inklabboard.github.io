@@ -1591,7 +1591,7 @@ export class Board {
         let simple = null;
         if (cl.length === 1) { try { const r = snapShape(cl[0].pts); simple = r && r.kind; } catch { simple = null; } }
         const need = simple ? 0.92 : cl.length <= 2 ? 0.75 : d0 ? 0.6 : 0.4;
-        if (sketchOK && sk.p > need && !(d0 && d0.kind === 'person')) {
+        if (false && sketchOK && sk.p > need && !(d0 && d0.kind === 'person')) { // cartoon things are off: only shapes, words and maths are read
           const kind = NATIVE[sk.cat] || 'qd:' + sk.cat;
           this.checkpoint();
           cl.forEach((x, i) => { x.living = 'doodle'; delete x.hw; if (i === 0) x.doodle = { kind }; else delete x.doodle; consumed.add(x.id); });
@@ -1600,8 +1600,8 @@ export class Board {
           continue;
         }
       }
-      // ---- doodles: stick figures, suns, houses… become polished living versions ----
-      if (this.livingOn()) {
+      // ---- doodles (stick figures, suns, houses…) are off: the board only reads shapes, words and maths ----
+      if (false) {
         const d = recognizeDoodle(cl, this.view.s);
         if (d) {
           this.checkpoint();
@@ -1690,6 +1690,7 @@ export class Board {
   }
   // a word or two naming a drawable thing ("cat", "a rocket") — it comes alive on the left
   thingOf(text) {
+    return null; // typed or written things ("cat") no longer turn into cartoons
     const t = String(text || '').trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(a|an|the|my|one)\s+/, '');
     if (!/^[a-z]+( [a-z]+)?$/.test(t)) return null;
     const th = sketchInfo(t) ? t : sketchInfo(t.replace(/e?s$/, '')) ? t.replace(/e?s$/, '') : sketchInfo(t.replace(/s$/, '')) ? t.replace(/s$/, '') : null;

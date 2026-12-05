@@ -153,6 +153,7 @@ export class Living {
   }
   // doodles are whole drawings: one living thing per group of strokes
   doodleGroups() {
+    return new Map(); // cartoon doodles are off (old ones on saved boards are dropped too)
     const g = new Map();
     for (const o of this.N.objects) if (o.type === 'stroke' && o.living === 'doodle') {
       const k = 'd:' + (o.grp || o.id);

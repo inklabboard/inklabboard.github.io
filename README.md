@@ -20,8 +20,8 @@ An interactive classroom smart board that runs entirely in the browser: no insta
 | 🍕 **Fractions** | Type `1/4`, `2÷8` or `=.25`: a pizza, chocolate bar, clock, hundred grid, number line, everything equal to it (2/8, 25%, 15 min, 25¢) and a 3D cake cut at that amount. Each line gets a bar; equal amounts line up. |
 | ⚗ **Chemistry** | Reactions are tidied, checked and balanced, with atoms regrouping on the left; molecules spin in 3D; elements are drawn shell by shell. |
 | ⚛ **Quantum** | Particle in a box, oscillator, orbitals and more as live simulations. |
-| 🐾 **Living drawings** | Draw a cat, a sun or a house and it comes alive, with a picture card about it. Inky the buddy chats, counts and checks sums. |
-| ◉ **Tool orb** | A ring of 11 kinds of tools (166 in all) with search. Pin tools with ☆; pinned and most-used ones gather under ★ Mine. |
+| 🐾 **Living drawings** | Shapes you draw fall, roll and stack; lines become ramps; circuits light up; number lines get a hopping frog; arrows make flow diagrams. Inky the buddy chats, counts and checks sums. |
+| ◉ **Tool orb** | A ring of 10 kinds of tools (122 in all) with search. Pin tools with ☆; pinned and most-used ones gather under ★ Mine. |
 | ⏳ **Answers when you pause** | The playground shows *Loading…* while you write and answers once the notes have been quiet for a few seconds (adjustable in Settings). |
 | 📷 **Read a picture** | 📷 in the top bar, or drop / paste an image: the text in it is read on the device (no upload) and added to your notes line by line, so the playground acts on it like typed notes. |
 | 🖨 **Print** | 🖨 in the top bar prints every page of the board on white paper (or saves it as a PDF). |

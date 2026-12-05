@@ -84,18 +84,7 @@ export function toolkit() {
     { id: 'shapes', icon: '🔷', label: 'Shapes', zh: '图形', items: [
       D('Circle', 'circle', '圆'), D('Ellipse', 'ellipse', '椭圆'), D('Square', 'square', '正方形'), D('Rectangle', 'rectangle', '长方形'),
       D('Triangle', 'triangle', '三角形'), D('Pentagon', 'pentagon', '五边形'), D('Hexagon', 'hexagon', '六边形'),
-      D('Line', 'line', '线'), D('Arrow', 'arrow', '箭头'), L('Star (alive)', 'star', '星'),
-    ] },
-    { id: 'alive', icon: '🐾', label: 'Living', zh: '动画', items: [
-      D('Person', 'person', '人', 190), D('Heart', 'heart', '心'), D('Sun', 'sun', '太阳', 180), D('House', 'house', '房子', 170),
-      ...[['Smiley', 'smiley face', '笑脸'], ['Tree', 'tree', '树'], ['Flower', 'flower', '花'], ['Cloud', 'cloud', '云'], ['Star', 'star', '星星'],
-        ['Cat', 'cat', '猫'], ['Dog', 'dog', '狗'], ['Fish', 'fish', '鱼'], ['Bird', 'bird', '鸟'], ['Rabbit', 'rabbit', '兔'], ['Horse', 'horse', '马'],
-        ['Frog', 'frog', '青蛙'], ['Elephant', 'elephant', '大象'], ['Lion', 'lion', '狮子'], ['Penguin', 'penguin', '企鹅'], ['Duck', 'duck', '鸭'],
-        ['Owl', 'owl', '猫头鹰'], ['Snake', 'snake', '蛇'], ['Butterfly', 'butterfly', '蝴蝶'], ['Bee', 'bee', '蜜蜂'], ['Snail', 'snail', '蜗牛'],
-        ['Whale', 'whale', '鲸'], ['Dolphin', 'dolphin', '海豚'], ['Octopus', 'octopus', '章鱼'], ['Giraffe', 'giraffe', '长颈鹿'], ['Zebra', 'zebra', '斑马'],
-        ['Car', 'car', '汽车'], ['Bus', 'bus', '公交车'], ['Train', 'train', '火车'], ['Airplane', 'airplane', '飞机'], ['Helicopter', 'helicopter', '直升机'],
-        ['Sailboat', 'sailboat', '帆船'], ['Bicycle', 'bicycle', '自行车'], ['Tractor', 'tractor', '拖拉机'], ['Umbrella', 'umbrella', '伞'],
-        ['Basketball', 'basketball', '篮球'], ['Apple', 'apple', '苹果'], ['Pizza', 'pizza', '披萨'], ['Guitar', 'guitar', '吉他']].map(([a, t, z]) => L(a, t, z)),
+      D('Line', 'line', '线'), D('Arrow', 'arrow', '箭头'),
     ] },
     { id: 'chem', icon: '⚗️', label: 'Chemistry', zh: '化学', items: [
       L('Water', 'H2O', '水'), L('Carbon dioxide', 'CO2', '二氧化碳'), L('Methane', 'CH4', '甲烷'), L('Ammonia', 'NH3', '氨'),
