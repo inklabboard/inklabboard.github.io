@@ -661,9 +661,98 @@ function unitCircle(ctx, x, y, w, h, t) {
   label(ctx, '0', gx, cy + 12, { size: 10, color: MUTED }); label(ctx, '2π', gx + gw, cy + 12, { size: 10, color: MUTED });
 }
 
+// ---------- history ----------
+// [id, name, from, to (negative = BC), words, lane, colour]
+export const ERAS = [
+  ['egypt', 'Ancient Egypt', -3100, -30, /\b(ancient\s+egypt|egyptians?|pharaohs?|pyramids?\s+of\s+giza|the\s+pyramids)\b|古埃及/i, 0, '#e0c58a'],
+  ['greece', 'Ancient Greece', -800, -146, /\b(ancient\s+gree(ce|ks?)|athens|sparta|greek\s+(empire|city[-\s]states))\b|古希腊/i, 1, '#7cc0ff'],
+  ['rome', 'Roman Empire', -27, 476, /\b(roman\s+empire|ancient\s+rome|the\s+romans|julius\s+caesar|roman\s+republic)\b|罗马帝国/i, 2, '#ff8a7a'],
+  ['han', 'Han dynasty', -206, 220, /\b(han\s+dynasty)\b|汉朝/i, 3, '#ffd23f'],
+  ['tang', 'Tang dynasty', 618, 907, /\b(tang\s+dynasty)\b|唐朝/i, 3, '#ffb84a'],
+  ['middle', 'Middle Ages', 500, 1500, /\b(middle\s+ages|medieval|feudal(ism)?|vikings?|crusades?)\b|中世纪/i, 0, '#a5b4c8'],
+  ['ming', 'Ming dynasty', 1368, 1644, /\b(ming\s+dynasty)\b|明朝/i, 3, '#ff9f43'],
+  ['renaissance', 'Renaissance', 1400, 1600, /\b(renaissance|da\s+vinci|michelangelo)\b|文艺复兴/i, 1, '#c08bff'],
+  ['explore', 'Age of Exploration', 1450, 1650, /\b(age\s+of\s+(exploration|discovery)|columbus|magellan|explorers)\b|大航海时代/i, 2, '#3ddc97'],
+  ['industrial', 'Industrial Revolution', 1760, 1840, /\b(industrial\s+revolution|steam\s+engines?|factories\s+and)\b|工业革命/i, 0, '#cfd8df'],
+  ['amrev', 'American Revolution', 1765, 1783, /\b(american\s+revolution|revolutionary\s+war|declaration\s+of\s+independence|1776)\b|美国独立战争/i, 1, '#4aa3ff'],
+  ['frrev', 'French Revolution', 1789, 1799, /\b(french\s+revolution|bastille|robespierre)\b|法国大革命/i, 2, '#5f8fff'],
+  ['ww1', 'World War I', 1914, 1918, /\b(world\s+war\s+(i|1|one)\b|ww\s?(1|i)\b|first\s+world\s+war|great\s+war)|第一次世界大战|一战/i, 1, '#ff5a5f'],
+  ['ww2', 'World War II', 1939, 1945, /\b(world\s+war\s+(ii|2|two)\b|ww\s?(2|ii)\b|second\s+world\s+war)|第二次世界大战|二战/i, 2, '#e0444a'],
+  ['cold', 'Cold War', 1947, 1991, /\b(cold\s+war|iron\s+curtain|berlin\s+wall)\b|冷战/i, 0, '#8fa0b3'],
+  ['space', 'Space Age', 1957, 2026, /\b(space\s+(age|race)|moon\s+landing|sputnik|apollo\s+11)\b|太空时代|登月/i, 3, '#9fd6ff'],
+];
+const HIST_WORDS = new RegExp(ERAS.map((e) => e[4].source).join('|'), 'i');
+const HIST_ANCHOR = /\b(history|timeline\s+of\s+(world\s+)?history|historical\s+timeline)\b|历史/i;
+// years written in the notes: "1492", "in 1066", "500 BC", "AD 79"
+export function yearsIn(text) {
+  const out = [];
+  for (const m of String(text).matchAll(/\b(?:(AD|CE)\s*)?(\d{1,4})\s*(BC|BCE|AD|CE)?\b/gi)) {
+    const n = +m[2], era = (m[3] || m[1] || '').toUpperCase();
+    if (era === 'BC' || era === 'BCE') out.push(-n);
+    else if (era || (n >= 1000 && n <= 2030 && !/[=+\-×÷*/^]/.test(String(text)))) out.push(n);
+  }
+  return out;
+}
+function histX(yr, x, w) {
+  // the far past is squeezed so the busy recent centuries have room
+  const knots = [[-3200, 0], [0, 0.25], [1400, 0.5], [1900, 0.75], [2030, 1]];
+  for (let i = 1; i < knots.length; i++) if (yr <= knots[i][0]) { const [a, u] = knots[i - 1], [b, v] = knots[i]; return x + (u + ((yr - a) / (b - a)) * (v - u)) * w; }
+  return x + w;
+}
+const fmtYear = (y) => (y < 0 ? `${-y} BC` : y < 1000 ? `AD ${y}` : String(y));
+function history(ctx, x, y, w, h, t, o) {
+  const marks = (o && o.marks) || { eras: [], years: [] };
+  const lit = new Set(marks.eras), any = lit.size > 0 || marks.years.length > 0;
+  const x0 = x + 14, aw = w - 28, laneH = Math.min(52, (h - 94) / 4.3), block = laneH * 4 + 14 + 40, ay = y + 34 + Math.max(0, (h - 34 - block) / 2) + laneH * 4 + 14;
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, ay); ctx.lineTo(x0 + aw, ay); ctx.stroke();
+  let lastR = -1e9; // a tick label that would touch the one before it is left out
+  ctx.font = FONT(10, '500');
+  for (const yr of aw > 520 ? [-3000, -2000, -1000, 1, 500, 1000, 1400, 1600, 1800, 1900, 1950, 2000] : [-3000, -1000, 1, 1000, 1500, 1800, 1900, 2000]) {
+    const px = histX(yr, x0, aw), txt = yr === 1 ? 'AD 1' : fmtYear(yr), tw = ctx.measureText(txt).width;
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(px, ay - 4); ctx.lineTo(px, ay + 4); ctx.stroke();
+    if (px - tw / 2 < lastR + 6 && yr !== 2000) continue;
+    label(ctx, txt, px, ay + 14, { size: 10, color: MUTED, weight: '500' });
+    lastR = px + tw / 2; ctx.font = FONT(10, '500');
+  }
+  label(ctx, 'squeezed: ancient times', histX(-1600, x0, aw), ay + 30, { size: 10, color: 'rgba(159,176,189,0.7)', weight: '500' });
+  ERAS.forEach(([id, name, a, b, , lane, c]) => {
+    const px0 = histX(a, x0, aw), px1 = Math.max(px0 + 4, histX(b, x0, aw)), ly = ay - 14 - (lane + 1) * laneH;
+    const on = lit.has(id), pulse = on ? 0.75 + 0.25 * Math.sin(t * 3) : 1;
+    ctx.globalAlpha = !any || on ? 1 : 0.5;
+    ctx.fillStyle = c + (on ? 'cc' : '55'); ctx.strokeStyle = c; ctx.lineWidth = on ? 2 : 1;
+    ctx.beginPath(); ctx.roundRect(px0, ly, px1 - px0, laneH - 6, 5); ctx.fill(); ctx.stroke();
+    if (on) { ctx.save(); ctx.globalAlpha = 0.35 * pulse; ctx.strokeStyle = c; ctx.lineWidth = 6; ctx.beginPath(); ctx.roundRect(px0 - 3, ly - 3, px1 - px0 + 6, laneH, 7); ctx.stroke(); ctx.restore(); }
+    ctx.font = FONT(on ? 12 : 10, on ? '800' : '600');
+    const tw = ctx.measureText(name).width;
+    if (tw < px1 - px0 - 6) label(ctx, name, (px0 + px1) / 2, ly + (laneH - 6) / 2, { size: on ? 12 : 10, color: on ? '#0d1117' : c, weight: on ? '800' : '700' });
+    else if (on) label(ctx, name, px1 + 4, ly + (laneH - 6) / 2, { size: on ? 12 : 10, color: on ? '#ffffff' : c, align: 'left', weight: on ? '800' : '600' });
+    ctx.globalAlpha = 1;
+  });
+  // years from the notes: pins on the line
+  marks.years.forEach((yr, i) => {
+    const px = histX(yr, x0, aw), py = ay;
+    ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.moveTo(px, py - 2); ctx.lineTo(px - 6, py - 14); ctx.lineTo(px + 6, py - 14); ctx.closePath(); ctx.fill();
+    label(ctx, fmtYear(yr), px + (i % 2 ? 4 : -4), py - 22, { size: 12, color: '#ffd23f', align: i % 2 ? 'left' : 'right' });
+  });
+  const first = ERAS.find((e) => e[0] === marks.eras[marks.eras.length - 1]); // the newest mention
+  label(ctx, first ? `${first[1]}: ${fmtYear(first[2])} – ${first[3] >= 2026 ? 'today' : fmtYear(first[3])}` : 'eras and years you write light up here', x + w / 2, y + 10, { size: 13, color: first ? first[6] : MUTED, weight: first ? '700' : '500' });
+}
+// the history panel collects every era and year mentioned in the notes
+export function historyMarks(lines) {
+  const eras = new Set(), years = [];
+  for (const l of lines) {
+    let hit = false;
+    for (const e of ERAS) if (e[4].test(l)) { eras.add(e[0]); hit = true; }
+    // a year in a sentence ("Treaty of Versailles 1919") counts too; a year in a sum does not
+    if (hit || HIST_ANCHOR.test(l) || /[a-z]{3,}.*[a-z]{3,}/i.test(l)) for (const y of yearsIn(l)) if (!years.includes(y)) years.push(y);
+  }
+  return { eras: [...eras], years: years.slice(-8) };
+}
+
 // ---------- the list ----------
 // [id, title, words that call it up, drawer]
 export const DIAGRAMS = [
+  ['history', 'Timeline of history', { test: (l) => HIST_WORDS.test(l) || /\b(timeline\s+of\s+(world\s+)?history|world\s+history|historical\s+timeline|history\s+timeline)\b|世界历史/i.test(l) }, history],
   ['wave', 'Transverse wave', /\b(transverse\s+waves?|wavelength|amplitude|sound\s+waves?|light\s+waves?|waves?\s+(diagram|parts)|parts\s+of\s+a\s+wave|^\s*waves?\s*$)|波长|振幅/i, wave],
   ['pendulum', 'Simple pendulum', /\b(pendulums?|simple\s+harmonic|swinging)\b|单摆/i, pendulum],
   ['forces', 'Forces on a block', /\b(free[-\s]?body|forces?\s+diagram|balanced\s+forces|unbalanced\s+forces|friction|newton'?s\s+(second|2nd|first|1st)\s+law|normal\s+force|resultant\s+force|^\s*forces?\s*$)|受力分析|摩擦力/i, forces],
@@ -691,7 +780,8 @@ export const DIAGRAMS = [
   ['water', 'The water cycle', /\b(water\s+cycle|hydrologic(al)?\s+cycle|evaporation|condensation|precipitation)\b|水循环/i, waterCycle],
   ['food', 'A food chain', /\b(food\s+(chain|web)|producers?\s+and\s+consumers?|trophic\s+levels?)\b|食物链/i, foodChain],
 ];
-export const SCIENCE_WORDS = DIAGRAMS.map((d) => d[2]);
+// (history words still get their picture cards: only the science words are kept from the cards)
+export const SCIENCE_WORDS = DIAGRAMS.filter((d) => d[0] !== 'history').map((d) => d[2]);
 
 export function findDiagram(line) {
   const s = String(line);
@@ -700,8 +790,8 @@ export function findDiagram(line) {
   const d = DIAGRAMS.find((x) => x[2].test(s));
   return d ? d[0] : null;
 }
-export function newDiagramPanel(uid, topic) {
-  return { type: 'sci', id: uid(), topic, x: 0, y: 0, w: 640, h: 400, _born: performance.now() };
+export function newDiagramPanel(uid, topic, marks) {
+  return { type: 'sci', id: uid(), topic, marks, x: 0, y: 0, w: 640, h: 400, _born: performance.now() };
 }
 export function drawDiagram(ctx, o, x, y, w, h, now) {
   const d = DIAGRAMS.find((k) => k[0] === o.topic);
@@ -714,7 +804,7 @@ export function drawDiagram(ctx, o, x, y, w, h, now) {
   label(ctx, d[1], x + 16, y + 26, { size: 18, weight: '800', align: 'left', color: '#ffffff' });
   ctx.save();
   ctx.lineJoin = 'round';
-  d[3](ctx, x + 14, y + 46, w - 28, h - 58, t);
+  d[3](ctx, x + 14, y + 46, w - 28, h - 58, t, o);
   ctx.restore();
   ctx.restore();
 }

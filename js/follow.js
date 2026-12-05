@@ -8,7 +8,7 @@ import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid, anim } from './util.js';
 import { findFractions, newFractionPanel, focusOf } from './fraction.js';
 import { findCell, newCellPanel } from './cell.js';
-import { findDiagram, newDiagramPanel, SCIENCE_WORDS } from './science.js';
+import { findDiagram, newDiagramPanel, historyMarks, yearsIn, SCIENCE_WORDS } from './science.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
 import { findChem, newChem } from './chem.js';
@@ -59,7 +59,7 @@ const SPLIT_WORD = /\bsplit\b|cut\s+(it\s+)?(in\s+)?(half|two|apart)|separate|�
 const SPIN_WORD = /\bspin|rotat|turn\s+it|旋转/i;
 const INFO_WORD = /volume|surface\s+area|euler|vertices|edges|faces|体积|表面积|顶点|棱|面数/i;
 // lines the follower turns into graphs / solids are not looked up as picture topics
-export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) => x[0]), SECTION_WORD, NET_WORD, SPLIT_WORD, SPIN_WORD, INFO_WORD, ...SCIENCE_WORDS, /(plant|animal)\s+cells?|^\s*cells?\s*$/i];
+export const TOPIC_SKIP = [...SOLID_WORDS.map((x) => x[1]), ...CONCEPTS.map((x) => x[0]), SECTION_WORD, NET_WORD, SPLIT_WORD, SPIN_WORD, INFO_WORD, ...SCIENCE_WORDS, /\b(plant|animal)\s+cells?\b|^\s*cells?\s*$/i];
 
 const LINK_COLORS = ['#3ddc97', '#4aa3ff', '#ffd23f', '#ff9f43', '#c08bff', '#ff7ac6'];
 
@@ -101,7 +101,7 @@ export function mathTrouble(line) {
   const s = normalizeMath(line).trim();
   if (!/=/.test(s) || !(/^\s*([a-z]\s*\(\s*x\s*\)|y)\s*=/i.test(s) || /[∫Σ∑√∛^]/.test(s))) return null;
   // plain arithmetic ("2^3 = 8", "√16 = 4") is not a graph: say nothing (the notes check sums)
-  if (!/[xy]/i.test(s.replace(/(exp|max|sqrt)/gi, '')) && !/[∫Σ∑]/.test(s)) return null;
+  if (!/[xy]/i.test(s.replace(/\b(exp|max|sqrt)\b/gi, '')) && !/[∫Σ∑]/.test(s)) return null;
   const eq = getEq(s);
   if (eq.ok) return null;
   const e = eq.error || '';
@@ -226,9 +226,11 @@ export class Follower {
     const P = this.P;
     let made = null;
     // a science topic ("pendulum", "DNA", "water cycle") → a labelled moving diagram
-    const sd = findDiagram(line);
+    let sd = findDiagram(line);
+    // a dated sentence while a history timeline is up adds its year to it
+    if (!sd && /[a-z]{3,}.*[a-z]{3,}/i.test(line) && yearsIn(line).length && P.objects.some((x) => x.type === 'sci' && x.topic === 'history')) sd = 'history';
     if (sd) {
-      const o = newDiagramPanel(uid, sd);
+      const o = newDiagramPanel(uid, sd, sd === 'history' ? historyMarks(this.app.notes.objects.filter((n) => n.type === 'text' && n.text).map((n) => n.text).concat(line)) : undefined);
       P.objects.push(o);
       link.solids.push(o.id);
       link.color = link.color || '#7cc0ff';

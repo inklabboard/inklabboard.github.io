@@ -95,6 +95,7 @@ export function toolkit() {
       L('Mitosis', 'mitosis', '有丝分裂'), L('Neuron', 'neuron', '神经元'), L('EM spectrum', 'electromagnetic spectrum', '电磁波谱'), L('Magnetic field', 'bar magnet', '磁场'),
       L('Projectile', 'projectile motion', '抛体'), L('Earth layers', 'layers of the earth', '地球结构'), L('Seasons', 'seasons', '四季'), L('Rock cycle', 'rock cycle', '岩石循环'),
       L('pH scale', 'pH scale', '酸碱度'), L('Pythagoras', 'Pythagoras', '勾股定理'), L('Unit circle', 'unit circle', '单位圆'),
+      L('World history', 'timeline of world history', '世界历史'), L('World wars', 'World War I and World War II', '世界大战'),
     ] },
     { id: 'chem', icon: '⚗️', label: 'Chemistry', zh: '化学', items: [
       L('Water', 'H2O', '水'), L('Carbon dioxide', 'CO2', '二氧化碳'), L('Methane', 'CH4', '甲烷'), L('Ammonia', 'NH3', '氨'),

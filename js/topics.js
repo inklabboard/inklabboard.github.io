@@ -146,7 +146,7 @@ export async function lookupTopic(c) {
   // and the article must be about that word (mitochondria → Mitochondrion is fine, store → Retail is not)
   if (c.mode === 'term') { const t = s.title.toLowerCase(), q = c.q.toLowerCase(); if (!t.startsWith(q.slice(0, Math.min(5, q.length - 1)))) return null; }
   // a plain word in a sentence means the thing, not a film, band or surname of that name
-  if (c.mode === 'term' && /(film|album|song|single|band|surname|given name|television|tv series|video game|novel|magazine|newspaper|company|brand|rapper|singer|musician|footballer|wrestler)/i.test(s.description || '')) return null;
+  if (c.mode === 'term' && /\b(film|album|song|single|band|surname|given name|television|tv series|video game|novel|magazine|newspaper|company|brand|rapper|singer|musician|footballer|wrestler)\b/i.test(s.description || '')) return null;
   const img = sizedThumb(s);
   if (!img && c.mode !== 'name') return null; // the picture is the point
   const d = {
@@ -161,7 +161,7 @@ export async function lookupTopic(c) {
       const types = claimIds(cl, 'P31');
       if (types.includes('Q5')) { d.kind = 'person'; d.start = claimYear(cl, 'P569'); d.end = claimYear(cl, 'P570'); }
       else if (types.includes('Q16521') || types.includes('Q55983715') || claimIds(cl, 'P105').length || cl.P171 || cl.P225 ||
-        /(mammal|bird|reptile|amphibian|fish|insect|spider|plant|tree|flower|fungus|species|genus|animal|organism|cell|organelle)/i.test(d.desc)) d.kind = 'life';
+        /\b(mammal|bird|reptile|amphibian|fish|insect|spider|plant|tree|flower|fungus|species|genus|animal|organism|cell|organelle)\b/i.test(d.desc)) d.kind = 'life';
       else if (types.some((t) => SPACE_TYPES.has(t)) || /planet|star|galaxy|moon|comet|asteroid|nebula/i.test(d.desc)) d.kind = 'space';
       else if (types.some((t) => EVENT_TYPES.has(t)) || cl.P580 || cl.P585) {
         d.kind = 'event';
