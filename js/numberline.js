@@ -1,7 +1,7 @@
 // Number lines: a long straight line with tick marks in your notes becomes a clean number line
 // in the playground. Numbers written under the ticks set the scale (otherwise it counts 0, 1, 2…),
-// arcs drawn between ticks are hops that a little frog acts out while the equation builds up
-// (2 + 3 − 1 = 4), and dots on the line are marked values. Tap the line on the left and the frog
+// arcs drawn between ticks are hops that a marker dot acts out while the equation builds up
+// (2 + 3 − 1 = 4), and dots on the line are marked values. Tap the line on the left and the marker
 // hops there.
 
 import { bbox, dist, rdp, pointSegDist, easeOut } from './util.js';
@@ -199,35 +199,12 @@ export function frogAt(m, st, t) {
   return s.at != null ? s.at : s.hop.to;
 }
 
-function drawFrog(ctx, x, y, r, t, squash, faceDir) {
+// the marker that walks the hops: a plain dot (no cartoon)
+function drawFrog(ctx, x, y, r) {
+  const R = r * 0.55;
   ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(faceDir, 1);
-  const sy = 1 - squash * 0.25, sx = 1 + squash * 0.2;
-  ctx.scale(sx, sy);
-  // body
-  const g = ctx.createRadialGradient(-r * 0.3, -r * 0.4, r * 0.2, 0, 0, r * 1.1);
-  g.addColorStop(0, '#7ff0b8'); g.addColorStop(1, '#22b874');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.ellipse(0, -r * 0.8, r * 1.05, r * 0.85, 0, 0, Math.PI * 2); ctx.fill();
-  // feet
-  ctx.fillStyle = '#1d9e63';
-  ctx.beginPath(); ctx.ellipse(-r * 0.6, -r * 0.08, r * 0.35, r * 0.16, 0, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(r * 0.6, -r * 0.08, r * 0.35, r * 0.16, 0, 0, 7); ctx.fill();
-  // eyes
-  const blink = (t % 3.7) < 0.12 ? 0.15 : 1;
-  for (const ex of [-0.42, 0.42]) {
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(ex * r, -r * 1.55, r * 0.3, 0, 7); ctx.fill();
-    ctx.fillStyle = '#1c2230';
-    ctx.beginPath(); ctx.ellipse(ex * r + r * 0.08, -r * 1.55, r * 0.13, r * 0.13 * blink, 0, 0, 7); ctx.fill();
-  }
-  // smile + cheeks
-  ctx.strokeStyle = '#145c3b'; ctx.lineWidth = Math.max(1.2, r * 0.09); ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(0, -r * 0.95, r * 0.4, 0.2 * Math.PI, 0.8 * Math.PI); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,130,150,0.55)';
-  ctx.beginPath(); ctx.arc(-r * 0.68, -r * 0.82, r * 0.13, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(r * 0.68, -r * 0.82, r * 0.13, 0, 7); ctx.fill();
+  ctx.fillStyle = '#3ddc97'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1.5, R * 0.25);
+  ctx.beginPath(); ctx.arc(x, y - R, R, 0, 7); ctx.fill(); ctx.stroke();
   ctx.restore();
 }
 
@@ -312,7 +289,6 @@ export function drawNumberLine(ctx, m, toScreen, s, now, born, st) {
     // where it lands
     ctx.fillStyle = 'rgba(61,220,151,0.25)'; ctx.beginPath(); ctx.ellipse(xb, Y, r * 1.2, r * 0.3, 0, 0, 7); ctx.fill();
   }
-  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(fx, Y + 1, r * 0.9, r * 0.22, 0, 0, 7); ctx.fill();
   drawFrog(ctx, fx, fy, r, t, squash, st.face = (S.at == null ? face : st.face || 1));
   // equation
   if (S.eq) {

@@ -22,6 +22,19 @@ import { toolkit } from './tools.js';
 import { drawFractions } from './fraction.js';
 
 // ---- the tools a person uses and pins, kept on this device ----
+// plain sums in the notes: "7 + 5 = 12" → ✓, "7 + 5 = 13" → ✗ 7 + 5 = 12 (digits and + − × ÷ ( ) only)
+function sumNote(text) {
+  const m = String(text).match(/^(.+?)=\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (!m) return null;
+  const x = m[1].replace(/[×*]/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').trim();
+  if (!/^[\d\s+\-*/().]+$/.test(x) || !/\d\s*[+\-*/]\s*[\d(]/.test(x)) return null;
+  let v;
+  try { v = Function('"use strict";return (' + x + ')')(); } catch { return null; }
+  if (!Number.isFinite(v)) return null;
+  v = Math.round(v * 1e6) / 1e6;
+  const sum = m[1].trim().replace(/\s+/g, ' ');
+  return +m[2] === v ? { note: '✓ right', ok: true } : { note: `✗ ${sum} = ${v}`, ok: false };
+}
 const TOOL_MEM = 'inklab.toolmem';
 const toolKey = (catId, t) => catId + '|' + t.label;
 function toolMem() {
@@ -395,8 +408,6 @@ export class Board {
     // picture cards for people, places, events… named in the notes
     const T = this.role === 'playground' && this.app.topics;
     if (T) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); T.draw(ctx); ctx.restore(); }
-    const Bd = this.role === 'playground' && this.app.buddy;
-    if (Bd) { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); Bd.draw(ctx); ctx.restore(); }
     // live stroke
     if (this.live) { ctx.save(); this.drawStroke(this.live); ctx.restore(); }
     if (this.inter && this.inter.kind === 'mathgrab') { ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.drawMathDrag(); ctx.restore(); }
@@ -444,7 +455,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem') || (L && L.active()) || (T && T.active()) || (Bd && Bd.active())) this.dirty();
+    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem') || (L && L.active()) || (T && T.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -2388,6 +2399,9 @@ export class Board {
     if (this.role === 'notes') {
       const c = chemNote(o.text);
       if (c) { o.note = c.note; o.noteOk = c.ok; return; }
+      // a sum with its answer: "7 + 5 = 12" gets a tick, a wrong one gets the right answer
+      const sm = sumNote(o.text);
+      if (sm) { o.note = sm.note; o.noteOk = sm.ok; return; }
     }
     const Q = parseLine(o.text);
     if (!Q) return;

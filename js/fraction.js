@@ -20,7 +20,7 @@ export function findFractions(line) {
       rows.push({ n, d, src: p.replace(/\s+/g, ''), div: /÷/.test(p) });
     } else {
       const v = m[4] ? +m[3] / 100 : +m[3];
-      // a whole number alone is not a fraction ("= 5" under a sum belongs to the buddy)
+      // a whole number alone is not a fraction ("= 5" under a sum is a sum's answer)
       if (!m[4] && !/\./.test(m[3])) return null;
       if (!(v >= 0) || v > 4) return null;
       rows.push({ n: v, d: 1, dec: true, src: p.replace(/\s+/g, '') });

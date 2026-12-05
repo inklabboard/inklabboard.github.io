@@ -20,6 +20,9 @@ const GRAVITY = { earth: 1, moon: 0.165, space: 0 };
 const GRAVITY_LABEL = { earth: '🌍 Earth', moon: '🌙 Moon', space: '🚀 Space' };
 const HOLD_MS = 1400; // new drawings wait a moment so you can keep adding parts (wheels, arrows…)
 const LAUNCH = 0.055; // arrow length (px) → launch speed (px per physics step)
+// toy physics (shapes that fall, roll and get thrown; ramps; launch arrows) is off: drawn shapes only
+// show on the left as parts of an arrow diagram, next to circuits and number lines
+const TOY = false;
 const CLOSED = new Set(['circle', 'ellipse', 'rectangle', 'square', 'triangle', 'quadrilateral', 'polygon', 'star', 'blob']);
 
 export class Living {
@@ -243,6 +246,7 @@ export class Living {
       if (!e) continue;
       e.born = now;
       this.entries.set(s.id, e);
+      if (!TOY && e.body && !e.body.isStatic) this.M.Body.setStatic(e.body, true);
       if (e.body) Composite.add(this.engine.world, e.body);
       made.push(e);
     }
@@ -430,6 +434,7 @@ export class Living {
     }
   }
   hold(e, now) {
+    if (!TOY) return;
     if (e.held) { e.holdUntil = now + HOLD_MS; return; }
     if (!e.body || e.body.isStatic) return;
     e.held = true;
@@ -437,6 +442,7 @@ export class Living {
     this.M.Body.setStatic(e.body, true);
   }
   releaseHolds(now) {
+    if (!TOY) return;
     const { Body, Sleeping } = this.M;
     const held = this.bodies().filter((e) => e.held);
     if (!held.length || held.some((e) => e.holdUntil > now)) return;
@@ -463,7 +469,7 @@ export class Living {
       const from = at(a.tailN), to = at(a.tipN);
       a.role = 'plain';
       if (from && to && from !== to) { a.role = 'link'; this.links.push({ arrow: a, from, to }); nodes.add(from); nodes.add(to); }
-      else if (from && !to) {
+      else if (TOY && from && !to) {
         a.role = 'launch';
         const [t0, t1] = [a.shaft[0], a.shaft[a.shaft.length - 1]];
         from.launch = { x: (t1[0] - t0[0]) * LAUNCH, y: (t1[1] - t0[1]) * LAUNCH };
@@ -479,13 +485,13 @@ export class Living {
         Body.setPosition(e.body, { x: e.home.x, y: e.home.y });
         Body.setAngle(e.body, e.home.a);
         e.held = false;
-      } else if (!e.node && was) {
+      } else if (TOY && !e.node && was) {
         Body.setStatic(e.body, false);
         Sleeping.set(e.body, false);
       }
     }
     // a new launch arrow on something already resting: send it back and launch it again
-    for (const e of shapes) if (e.launch && !e.held && !e.node && !e.launched) {
+    if (TOY) for (const e of shapes) if (e.launch && !e.held && !e.node && !e.launched) {
       Body.setStatic(e.body, true);
       Body.setPosition(e.body, { x: e.home.x, y: e.home.y });
       Body.setAngle(e.body, e.home.a);
@@ -620,6 +626,7 @@ export class Living {
       this.P.dirty();
       return true;
     }
+    if (!TOY) return false;
     const { Query, Constraint, Composite, Sleeping, Body } = this.M;
     const cands = this.bodies().filter((e) => !e.node && (!e.body.isStatic || e.held));
     const hit = Query.point(cands.map((e) => e.body), { x: wx, y: wy })[0];
@@ -674,7 +681,7 @@ export class Living {
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const s = P.view.s;
-    if (this.bodies().some((e) => !e.node)) {
+    if (TOY && this.bodies().some((e) => !e.node)) {
       const [, fy] = P.toScreen(0, this.floorY);
       ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 1; ctx.setLineDash([2, 6]);
       ctx.beginPath(); ctx.moveTo(14, fy + 0.5); ctx.lineTo(P.W - 14, fy + 0.5); ctx.stroke(); ctx.setLineDash([]);
@@ -689,7 +696,7 @@ export class Living {
     // arrows (under the shapes so the heads meet the edges cleanly)
     for (const e of this.entries.values()) if (e.kind === 'numline') drawNumberLine(ctx, e.model, (x, y) => P.toScreen(x, y), s, now, e.born, e.st);
     for (const e of this.entries.values()) if (e.kind === 'circuit') drawCircuit(ctx, e.model, (x, y) => P.toScreen(x, y), s, now, e.born);
-    for (const e of this.entries.values()) if (e.kind === 'arrow') this.drawArrow(ctx, e, now);
+    for (const e of this.entries.values()) if (e.kind === 'arrow' && (TOY || e.role === 'link')) this.drawArrow(ctx, e, now);
     // doodles: sky things first, then the rest
     const ds = [...this.entries.values()].filter((e) => e.kind === 'doodle').sort((a, b) => (a.body ? 1 : 0) - (b.body ? 1 : 0));
     for (const e of ds) {
@@ -707,7 +714,7 @@ export class Living {
       ctx.restore();
     }
     for (const e of this.bodies()) {
-      if (e.kind === 'doodle') continue;
+      if (e.kind === 'doodle' || (!TOY && !e.node)) continue;
       const B = e.body;
       const grow = easeOut((now - e.born) / 380);
       ctx.globalAlpha = 0.35 + 0.65 * grow;
@@ -859,6 +866,7 @@ export class Living {
 
   // strokes still being drawn / waiting to be recognized show up on the left right away
   drawGhosts(ctx, now) {
+    if (!TOY) return;
     const N = this.N, P = this.P;
     const map = this.mapper();
     const cur = new Map();
@@ -899,7 +907,7 @@ export class Living {
   syncBar() {
     const P = this.P;
     let bar = P.el.querySelector('.livebar');
-    const show = this.enabled() && this.entries.size > 0;
+    const show = TOY && this.enabled() && this.entries.size > 0;
     if (!show) { if (bar) bar.hidden = true; return; }
     if (!bar) {
       bar = document.createElement('div');
