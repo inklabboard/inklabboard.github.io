@@ -7,6 +7,7 @@ import { recognizeLine, splitLines } from './recognizer.js';
 import { snapShape, recognizeSolid } from './shapes.js';
 import { recognizeDoodle, DOODLE_NAMES } from './doodles.js';
 import { recognizeCircuit } from './circuit.js';
+import { recognizeCell, drawCell, newCellPanel } from './cell.js';
 import { recognizeNumberLine } from './numberline.js';
 import { recognizeSketch, sketchInfo, NATIVE } from './sketch.js';
 import { readWords, LEX } from './handwriting.js';
@@ -455,7 +456,7 @@ export class Board {
     }
     this.positionOverlays();
     this.syncGraphSliders();
-    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem') || (L && L.active()) || (T && T.active())) this.dirty();
+    if (this.anim.size || anim.active() || this.objects.some((o) => o.type === 'quantum' || o.type === 'chem' || o.type === 'cell') || (L && L.active()) || (T && T.active())) this.dirty();
   }
   drawPattern() {
     const p = this.page.pattern;
@@ -484,6 +485,7 @@ export class Board {
       case 'solid': return this.drawSolidObj(o);
       case 'text': return this.drawText(o);
       case 'tag': return this.drawTag(o);
+      case 'cell': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawCell(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'fraction': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawFractions(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'balance': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawBalance(this.ctx, o, x, y, w, h, performance.now()); return; }
       case 'quantum': { const [x, y, w, h] = this.screenRect(o); if (x < this.W && y < this.H && x + w > 0 && y + h > 0) drawQuantum(this.ctx, o, x, y, w, h, performance.now()); return; }
@@ -736,7 +738,7 @@ export class Board {
         const b = bbox(o.pts), p = (o.hl ? o.width * 2 : o.width / 2);
         return box(b.minX - p, b.minY - p, b.maxX + p, b.maxY + p);
       }
-      case 'graph': case 'quantum': case 'chem': case 'balance': case 'fraction': return box(o.x, o.y, o.x + o.w, o.y + o.h);
+      case 'graph': case 'quantum': case 'chem': case 'balance': case 'fraction': case 'cell': return box(o.x, o.y, o.x + o.w, o.y + o.h);
       case 'solid': return box(o.x - o.size / 2, o.y - o.size / 2, o.x + o.size / 2, o.y + o.size / 2);
       case 'text': return box(o.x, o.y, o.x + (o.w || 50), o.y + (o.h || o.size));
       case 'tag': { const w = (o._sw || 120) / this.view.s; return box(o.x, o.y - 12 / this.view.s, o.x + w, o.y + 12 / this.view.s); }
@@ -1441,6 +1443,20 @@ export class Board {
           continue;
         }
       }
+      // ---- a drawn cell: a big outline with a nucleus and bits inside → a labelled cell diagram ----
+      if (this.role === 'notes' && this.host !== this && !texty) {
+        const c = recognizeCell(cl, this.view.s);
+        if (c) {
+          this.checkpoint();
+          const o = newCellPanel(uid, c.kind);
+          o.srcGrp = gid;
+          this.app.follow.placePanel(o);
+          cl.forEach((x) => consumed.add(x.id));
+          this.toast(`Read a drawing of a <b>${c.kind} cell</b>: labelled on the left ←`);
+          did = true;
+          continue;
+        }
+      }
       // ---- number lines: a level line with tick marks (hops, dots, numbers) ----
       if (this.livingOn() && !texty) {
         const nl = recognizeNumberLine(cl, this.view.s, (arr) => recognizeLine(arr).str);
@@ -1449,7 +1465,7 @@ export class Board {
           // numbers written later under the ticks still join this drawing
           const pad = Math.max(30 / this.view.s, 2.5 * (bbox(cl.find((x, i) => nl.roles[i].role === 'axis').pts).w / Math.max(2, nl.n)));
           cl.forEach((x, i) => { x.living = 'numline'; x.nl = nl.roles[i]; x.grpPad = pad; delete x.doodle; delete x.circ; consumed.add(x.id); });
-          this.toast('Number line 🐸 draw hops, or tap it on the left');
+          this.toast('Number line: draw hops, or tap it on the left');
           did = true;
           continue;
         }

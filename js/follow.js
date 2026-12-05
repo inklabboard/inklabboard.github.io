@@ -7,6 +7,7 @@ import { getEq, addCurve, syncParams, newGraph } from './graph.js';
 import { SOLID_KINDS, defaultDims, findSectionPreset } from './solid.js';
 import { uid, anim } from './util.js';
 import { findFractions, newFractionPanel, focusOf } from './fraction.js';
+import { findCell, newCellPanel } from './cell.js';
 import { findQuantum, newQuantum, updateQuantum } from './quantum.js';
 import { linearInfo } from './algebra.js';
 import { findChem, newChem } from './chem.js';
@@ -246,6 +247,16 @@ export class Follower {
       link.color = link.color || '#3ddc97';
       return o;
     }
+    // a cell ("cell", "plant cell") → a labelled cell diagram
+    const ce = findCell(line);
+    if (ce) {
+      const o = newCellPanel(uid, ce.kind);
+      P.objects.push(o);
+      link.solids.push(o.id);
+      link.color = link.color || '#f6b9a5';
+      anim.kick(900);
+      return o;
+    }
     // fractions, divisions and decimals ("1/4", "2÷8", "=.25") → bars on one shared panel
     const fr = findFractions(line);
     if (fr) {
@@ -439,6 +450,14 @@ export class Follower {
     if (P.active && !P.find(P.active)) P.setActive(null);
   }
 
+  // a panel read from a drawing (a cell) joins the playground
+  placePanel(o) {
+    const P = this.P;
+    P.checkpoint();
+    P.objects.push(o);
+    P.changed();
+    this.arrange(o);
+  }
   // solid sketched on the notes board
   placeSolid(o) {
     const P = this.P;
@@ -456,7 +475,7 @@ export class Follower {
     const graphs = P.objects.filter((o) => o.type === 'graph');
     const solids = P.objects.filter((o) => o.type === 'solid');
     // newest of each panel kind is shown; older ones wait off to the side
-    const PANEL_TYPES = ['graph', 'balance', 'fraction', 'quantum', 'chem'];
+    const PANEL_TYPES = ['graph', 'balance', 'fraction', 'quantum', 'chem', 'cell'];
     // (two quantum panels may stay up together: lessons compare them — box vs oscillator)
     const panels = PANEL_TYPES.flatMap((t) => P.objects.filter((o) => o.type === t).slice(t === 'quantum' || t === 'chem' ? -2 : -1))
       .sort((a, b) => P.objects.indexOf(a) - P.objects.indexOf(b));
@@ -497,6 +516,7 @@ export class Follower {
         else if (o.type === 'quantum') { w = Math.min(c.w, 640); h = Math.min(c.h, Math.max(300, w * 0.72)); }
         else if (o.type === 'chem') { w = Math.min(c.w, 680); h = Math.min(c.h, Math.max(320, w * 0.68)); }
         else if (o.type === 'fraction') { w = Math.min(c.w, 660); h = c.h; }
+        else if (o.type === 'cell') { w = Math.min(c.w, 780); h = Math.min(c.h, Math.max(340, w * 0.66)); }
         else { w = Math.min(c.w, 600); h = Math.min(c.h, Math.max(260, w * 0.66)); }
         Object.assign(o, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
       });
